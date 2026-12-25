@@ -38,6 +38,7 @@ pub struct FolderReport {
     pub restored: bool,
 }
 
+/// Errors returned when selecting or reopening a platform notes folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FolderError {
     /// The person closed the picker.

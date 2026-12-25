@@ -25,6 +25,7 @@ pub struct Bridge {
     origin: String,
 }
 
+/// Errors returned when validating the configured bridge origin URL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigError {
     /// The app was built without `PENDANT_BRIDGE_URL`.

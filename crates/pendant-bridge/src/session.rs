@@ -15,6 +15,7 @@ use crate::AppState;
 
 pub const ENVELOPE_VERSION: u32 = 1;
 
+/// Terminal frame envelope serialized over the bridge WebSocket.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WireFrame {
     pub full: bool,

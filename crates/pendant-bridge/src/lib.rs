@@ -19,6 +19,7 @@ use pendant_herdr::HerdrClient;
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 
+/// Shared application state passed to bridge HTTP and WebSocket handlers.
 #[derive(Clone)]
 pub struct AppState {
     pub herdr: HerdrClient,

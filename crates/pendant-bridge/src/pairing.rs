@@ -28,6 +28,7 @@ const MAX_CHALLENGES: usize = 64;
 /// Bound on client keys held by the challenge rate limiter.
 const MAX_CLIENTS: usize = 1024;
 
+/// In-memory pairing and device-grant registry for the bridge.
 #[derive(Clone)]
 pub struct Pairing {
     inner: std::sync::Arc<Mutex<Inner>>,
@@ -320,6 +321,7 @@ impl Pairing {
     }
 }
 
+/// Authentication and authorization failures for signed device requests.
 #[derive(Debug, PartialEq, Eq)]
 pub enum AuthError {
     BadSignature,

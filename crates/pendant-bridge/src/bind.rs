@@ -4,6 +4,7 @@ use thiserror::Error;
 
 pub const DEFAULT_BIND: &str = "127.0.0.1:8780";
 
+/// Errors returned when parsing or validating the bridge bind address.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum BindError {
     #[error("invalid PENDANT_BIND {input:?}: {message}")]

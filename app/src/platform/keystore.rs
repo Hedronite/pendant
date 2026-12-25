@@ -30,6 +30,7 @@ pub const ALGORITHM: &str = "ecdsa-p256-sha256";
 /// The Keychain application tag the device key is stored under.
 pub const TAG: &str = "com.hedronite.pendant.device-key";
 
+/// Errors returned by platform device-key storage and signing operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyError {
     /// A device key already exists. It is not replaced: delete it first.

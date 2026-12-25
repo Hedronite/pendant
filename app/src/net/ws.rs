@@ -24,6 +24,7 @@ pub struct Up {
     pub rows: Option<u16>,
 }
 
+/// Client-to-bridge WebSocket control message kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum UpKind {
@@ -83,6 +84,7 @@ pub enum Down {
     Unknown,
 }
 
+/// Bridge-to-client terminal frame payload received over WebSocket.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Frame {
     pub v: u32,

@@ -92,8 +92,12 @@ mod tests {
 
     #[test]
     fn named_session_reads_sessions_dir_only() {
-        let scratch = PathBuf::from("/Users/example/.config/herdr/sessions/pendant-bridge-g0/herdr.sock");
-        assert_eq!(named_session(&scratch).as_deref(), Some("pendant-bridge-g0"));
+        let scratch =
+            PathBuf::from("/Users/example/.config/herdr/sessions/pendant-bridge-g0/herdr.sock");
+        assert_eq!(
+            named_session(&scratch).as_deref(),
+            Some("pendant-bridge-g0")
+        );
         let live = PathBuf::from("/Users/example/.config/herdr/herdr.sock");
         assert!(named_session(&live).is_none());
     }

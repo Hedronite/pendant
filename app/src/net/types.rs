@@ -124,6 +124,7 @@ pub struct ErrorBody {
     pub error: ErrorDetail,
 }
 
+/// Structured error payload returned by the bridge HTTP API.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ErrorDetail {
     pub code: String,

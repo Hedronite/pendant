@@ -60,6 +60,7 @@ pub struct Captured {
     pub index_error: Option<String>,
 }
 
+/// Errors returned by the local notes index and capture store.
 #[derive(Debug)]
 pub enum StoreError {
     /// The engine refused or failed: confinement, SQLite, I/O.

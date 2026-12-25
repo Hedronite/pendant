@@ -145,14 +145,15 @@ impl HerdrClient {
                 }
             });
         }
-        let stdout = child
-            .stdout
-            .take()
-            .map(BufReader::new)
-            .ok_or_else(|| HerdrError::CliFailed {
-                status: 1,
-                stderr: "observe stdout was not piped".into(),
-            })?;
+        let stdout =
+            child
+                .stdout
+                .take()
+                .map(BufReader::new)
+                .ok_or_else(|| HerdrError::CliFailed {
+                    status: 1,
+                    stderr: "observe stdout was not piped".into(),
+                })?;
         let fake_binary =
             self.herdr_bin_path().file_name().and_then(|n| n.to_str()) != Some("herdr");
         let mut full_argv = vec![self.herdr_bin_path().to_string_lossy().into_owned()];
@@ -193,7 +194,10 @@ mod tests {
         let mut session = client.observe("w1:p1", 40, 12).await.unwrap();
         assert!(script.is_absolute());
         assert_eq!(session.argv[0], script.to_string_lossy());
-        assert!(session.fake_binary, "transcript test must say the binary is fake");
+        assert!(
+            session.fake_binary,
+            "transcript test must say the binary is fake"
+        );
         assert!(session.argv.iter().any(|a| a == "observe"));
         assert!(session.argv.iter().any(|a| a == "--session"));
         assert!(session.argv.iter().any(|a| a == "pendant-bridge-g0"));
@@ -220,11 +224,7 @@ mod tests {
         let marker = dir.path().join("spawned");
         let script = dir.path().join("fake-herdr");
         let marker_q = marker.to_string_lossy().replace('\'', "'\\''");
-        std::fs::write(
-            &script,
-            format!("#!/bin/sh\ntouch '{marker_q}'\n"),
-        )
-        .unwrap();
+        std::fs::write(&script, format!("#!/bin/sh\ntouch '{marker_q}'\n")).unwrap();
         let mut perms = std::fs::metadata(&script).unwrap().permissions();
         perms.set_mode(0o755);
         std::fs::set_permissions(&script, perms).unwrap();
