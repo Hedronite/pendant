@@ -1,0 +1,157 @@
+# rust-tops v0.12.0 (Protocol 2.0.0) workflow — FLOOR, not ceiling.
+# Covers root workspace (.), all four root members, and excluded app/ workspace.
+# Keep CARGO_TARGET_DIR=/tmp/pt on gate jobs so cargo-tops per-run TMPDIR
+# stays below SUN_LEN for pendant-bridge Unix socket tests.
+name: rust-tops
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  attestations: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - id: toolchain
+        run: echo "channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # 2026-10-16
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo check --workspace --all-features --locked
+
+  check-macos:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - id: toolchain
+        run: echo "channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # 2026-10-16
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo check --workspace --all-targets --locked
+
+  tops-gate-member:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - path: "."
+            baseline: "false"
+          - path: "crates/pendant"
+            baseline: "true"
+          - path: "crates/pendant-bridge"
+            baseline: "true"
+          - path: "crates/pendant-herdr"
+            baseline: "true"
+          - path: "crates/pendant-web"
+            baseline: "true"
+          - path: "app"
+            baseline: "true"
+    env:
+      CARGO_TOPS_VERSION: "0.12.0"
+      CARGO_TARGET_DIR: "/tmp/pt"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install cargo-tops
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          os="$(uname -s)"
+          arch="$(uname -m)"
+          case "${os}-${arch}" in
+            Linux-x86_64) target="x86_64-unknown-linux-gnu" ;;
+            Darwin-arm64) target="aarch64-apple-darwin" ;;
+            *) echo "unsupported platform: ${os}-${arch}" >&2; exit 1 ;;
+          esac
+          archive="cargo-tops-v${CARGO_TOPS_VERSION}-${target}.tar.gz"
+          base="https://github.com/Hedronite/rust-tops/releases/download/v${CARGO_TOPS_VERSION}"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "${tmp}"' EXIT
+          curl --fail --silent --show-error --location --output "${tmp}/${archive}" "${base}/${archive}"
+          curl --fail --silent --show-error --location --output "${tmp}/SHA256SUMS" "${base}/SHA256SUMS"
+          line="$(grep -E "  ${archive//./\\.}\$" "${tmp}/SHA256SUMS")"
+          if [ -z "${line}" ]; then
+            echo "SHA256SUMS has no entry for ${archive}" >&2
+            exit 1
+          fi
+          if [ "${os}" = "Linux" ]; then
+            (cd "${tmp}" && printf '%s\n' "${line}" | sha256sum -c -)
+          else
+            (cd "${tmp}" && printf '%s\n' "${line}" | shasum -a 256 -c -)
+          fi
+          gh attestation verify "${tmp}/${archive}" \
+            --repo Hedronite/rust-tops \
+            --signer-workflow Hedronite/rust-tops/.github/workflows/release.yml
+          tar --extract --gzip --file "${tmp}/${archive}" --directory "${tmp}"
+          mkdir -p "${HOME}/.local/bin"
+          install -m 0755 "${tmp}/cargo-tops-v${CARGO_TOPS_VERSION}-${target}/cargo-tops" "${HOME}/.local/bin/cargo-tops"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+      - id: toolchain
+        run: echo "channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # 2026-10-16
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          components: clippy, rustfmt, llvm-tools-preview
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68 # v2.88.1
+        with:
+          tool: cargo-deny@0.18.9
+          fallback: none
+      - uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68 # v2.88.1
+        with:
+          tool: cargo-nextest@0.9.145
+          fallback: none
+      - uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68 # v2.88.1
+        with:
+          tool: cargo-llvm-cov@0.9.1
+          fallback: none
+      - uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68 # v2.88.1
+        with:
+          tool: cargo-mutants@27.1.0
+          fallback: none
+      - name: Verify lock pins
+        run: cargo tops lock --verify --max-tier 1 --path "${{ matrix.path }}"
+      - name: Verify protocol 2.0.0 instances
+        run: cargo tops migrate --check --path "${{ matrix.path }}"
+      - name: Run Rust-TOPS gate
+        run: cargo tops gate --max-tier 1 --base "origin/${{ github.base_ref || github.event.repository.default_branch }}" --path "${{ matrix.path }}"
+      - name: Verify baseline ledger
+        if: matrix.baseline == 'true'
+        run: cargo tops baseline --check --base "origin/${{ github.base_ref || github.event.repository.default_branch }}" --path "${{ matrix.path }}"
+
+  tops-gate:
+    needs: [msrv, check-macos, tops-gate-member]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all Rust-TOPS jobs green
+        run: |
+          set -euo pipefail
+          test "${{ needs.msrv.result }}" = "success"
+          test "${{ needs.check-macos.result }}" = "success"
+          test "${{ needs.tops-gate-member.result }}" = "success"

@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// NDJSON RPC request envelope sent to the herdr socket.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RpcRequest {
     pub id: String,
@@ -9,6 +10,7 @@ pub struct RpcRequest {
     pub params: Value,
 }
 
+/// NDJSON RPC response envelope received from the herdr socket.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RpcResponse {
     #[serde(default)]
@@ -19,6 +21,7 @@ pub struct RpcResponse {
     pub error: Option<RpcError>,
 }
 
+/// Structured error payload returned inside an [`RpcResponse`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RpcError {
     pub code: String,

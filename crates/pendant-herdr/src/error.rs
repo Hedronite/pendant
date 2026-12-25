@@ -4,6 +4,7 @@ use thiserror::Error;
 
 use crate::protocol::RpcError;
 
+/// Errors returned by herdr socket RPC and CLI fallback calls.
 #[derive(Debug, Error)]
 pub enum HerdrError {
     #[error("herdr socket not reachable at {path}: {source}")]

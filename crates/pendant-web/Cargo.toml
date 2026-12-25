@@ -10,3 +10,6 @@ description = "Embedded Pendant PWA assets"
 
 [dependencies]
 rust-embed.workspace = true
+
+[lints]
+workspace = true

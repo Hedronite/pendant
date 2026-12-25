@@ -32,3 +32,6 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "io-
 tokio-tungstenite = "0.29"
 tracing-subscriber.workspace = true
 tempfile.workspace = true
+
+[lints]
+workspace = true

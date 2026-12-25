@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Parsed snapshot of workspaces, agents, and inbox state from herdr.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Snapshot {
     pub raw: Value,
@@ -11,6 +12,7 @@ pub struct Snapshot {
     pub workspaces: Vec<WorkspaceRecord>,
 }
 
+/// Summary record for a single agent pane in a herdr snapshot.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AgentRecord {
     /// Public target: live agent `name` if present, otherwise `pane_id`.
@@ -24,6 +26,7 @@ pub struct AgentRecord {
     pub title: Option<String>,
 }
 
+/// Summary record for a single workspace in a herdr snapshot.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct WorkspaceRecord {
     pub workspace_id: String,
@@ -32,6 +35,7 @@ pub struct WorkspaceRecord {
     pub worktree: Option<Value>,
 }
 
+/// Notification entry returned in a herdr snapshot inbox.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct InboxItem {
     pub id: String,

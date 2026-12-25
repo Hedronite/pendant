@@ -1,0 +1,16 @@
+{
+  "version": 2,
+  "crate": "pendant",
+  "functions": {},
+  "coverage": {
+    "crate_line": 0.0,
+    "crate_region": 0.0,
+    "files": {
+      "src/main.rs": 0.0
+    }
+  },
+  "lints": {
+    "src/main.rs::missing_docs": 2
+  },
+  "suppressions": {}
+}
