@@ -89,10 +89,12 @@ mod tests {
             .get(3)
             .and_then(|f| std::str::from_utf8(f).ok())
             .is_some_and(|s| s.contains("output line")));
-        let wrapped = String::from_utf8(synthetic_frame(24)).unwrap_or_default();
-        assert!(wrapped.starts_with("\x1b[1;1H\x1b[31m"));
-        let fg_wrap = String::from_utf8(synthetic_frame(6)).unwrap_or_default();
-        assert!(fg_wrap.starts_with("\x1b[1;31m"));
+        let f4 = String::from_utf8(synthetic_frame(4)).unwrap_or_default();
+        assert!(f4.starts_with("\x1b[5;1H\x1b[35m"));
+        let f12 = String::from_utf8(synthetic_frame(12)).unwrap_or_default();
+        assert!(f12.starts_with("\x1b[13;1H\x1b[31m"));
+        let f24 = String::from_utf8(synthetic_frame(24)).unwrap_or_default();
+        assert!(f24.starts_with("\x1b[1;1H\x1b[31m"));
 
         let t0 = Instant::now();
         std::thread::sleep(std::time::Duration::from_millis(2));

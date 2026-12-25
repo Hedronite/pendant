@@ -487,34 +487,6 @@ mod tests {
         assert_eq!(q.gap_resyncs(), 0);
         assert!(!q.take_resync());
 
-        // Exact-limit byte fill does not evict when chunk count fits.
-        let mut q_bytes = ChunkQueue::with_limits(4, 6);
-        assert_eq!(
-            q_bytes.push_frame(&mk_frame(1, ChunkKind::Delta, b"abc")),
-            Ok(())
-        );
-        assert_eq!(
-            q_bytes.push_frame(&mk_frame(2, ChunkKind::Delta, b"def")),
-            Ok(())
-        );
-        assert_eq!(q_bytes.len(), 2);
-        assert_eq!(q_bytes.dropped(), 0);
-        assert!(!q_bytes.take_resync());
-        // One byte over max_bytes evicts the oldest chunk and flags resync.
-        assert_eq!(
-            q_bytes.push_frame(&mk_frame(3, ChunkKind::Delta, b"g")),
-            Ok(())
-        );
-        assert_eq!(q_bytes.dropped(), 1);
-        assert!(q_bytes.take_resync());
-        // Duplicate / lower seq does not trigger a gap resync.
-        assert_eq!(
-            q_bytes.push_frame(&mk_frame(2, ChunkKind::Delta, b"h")),
-            Ok(())
-        );
-        assert_eq!(q_bytes.gap_resyncs(), 0);
-        assert_eq!(q_bytes.last_seq(), Some(3));
-
         // Pushing a third chunk evicts scrollback and requests resync.
         assert_eq!(q.push_frame(&mk_frame(2, ChunkKind::Delta, b"def")), Ok(()));
         assert_eq!(q.dropped(), 1);
@@ -574,5 +546,33 @@ mod tests {
         );
         assert!(format_metrics_footer(0, None, &MetricsSummary::default(), 0).contains("seq -"));
         assert_eq!(FrameMetrics::default().max_samples, MAX_SAMPLES);
+    }
+
+    #[test]
+    fn queue_byte_bounds_and_out_of_order_seq() {
+        let mut q_bytes = ChunkQueue::with_limits(4, 6);
+        assert_eq!(
+            q_bytes.push_frame(&mk_frame(1, ChunkKind::Delta, b"abc")),
+            Ok(())
+        );
+        assert_eq!(
+            q_bytes.push_frame(&mk_frame(2, ChunkKind::Delta, b"def")),
+            Ok(())
+        );
+        assert_eq!(q_bytes.len(), 2);
+        assert_eq!(q_bytes.dropped(), 0);
+        assert!(!q_bytes.take_resync());
+        assert_eq!(
+            q_bytes.push_frame(&mk_frame(3, ChunkKind::Delta, b"g")),
+            Ok(())
+        );
+        assert_eq!(q_bytes.dropped(), 1);
+        assert!(q_bytes.take_resync());
+        assert_eq!(
+            q_bytes.push_frame(&mk_frame(2, ChunkKind::Delta, b"h")),
+            Ok(())
+        );
+        assert_eq!(q_bytes.gap_resyncs(), 0);
+        assert_eq!(q_bytes.last_seq(), Some(3));
     }
 }
