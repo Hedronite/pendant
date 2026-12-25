@@ -475,7 +475,7 @@ fn detail_body(
                     .text_size(px(12.0))
                     .text_color(rgb(theme::DIM)),
                 )
-                .child(open_terminal_button(nav, id.to_string())),
+                .child(open_terminal_button(nav, live, id.to_string())),
         )
         .child(when(
             move || {
@@ -753,18 +753,29 @@ fn feed(live: Live, id: &str) -> Option<PaneFeed> {
     live.panes.with(|panes| panes.get(&pane).cloned())
 }
 
+fn resolve_pane_id(snapshot: Option<&crate::net::Snapshot>, id: &str) -> String {
+    snapshot
+        .and_then(|snap| snap.agent(id))
+        .map_or_else(|| id.to_owned(), |agent| agent.pane_id.clone())
+}
+
 fn terminal_route(pane: String) -> crate::Route {
     crate::Route::Terminal(pane)
 }
 
-fn open_terminal_button(nav: Nav, pane: String) -> impl IntoElement {
+fn open_terminal_button(nav: Nav, live: Live, id: String) -> impl IntoElement {
     view()
         .px_3()
         .py_1()
         .rounded(px(6.0))
         .bg(rgb(theme::TEAL))
         .test_id("open-terminal")
-        .on_press(move || nav.push(terminal_route(pane.clone())))
+        .on_press(move || {
+            let pane = live
+                .snapshot
+                .with_untracked(|snap| resolve_pane_id(snap.as_ref(), &id));
+            nav.push(terminal_route(pane));
+        })
         .child(
             text("Terminal")
                 .text_size(px(12.0))
@@ -774,7 +785,24 @@ fn open_terminal_button(nav: Nav, pane: String) -> impl IntoElement {
 
 #[cfg(test)]
 mod terminal_button_tests {
-    use super::terminal_route;
+    use super::{resolve_pane_id, terminal_route};
+    use crate::net::{Agent, Snapshot};
+
+    fn sample_snapshot() -> Snapshot {
+        Snapshot {
+            agents: vec![Agent {
+                id: "alpha".into(),
+                name: Some("alpha".into()),
+                agent: Some("synth".into()),
+                status: "working".into(),
+                pane_id: "w1:p9".into(),
+                workspace_id: "ws-1".into(),
+                tab_id: None,
+                title: None,
+            }],
+            workspaces: Vec::new(),
+        }
+    }
 
     #[test]
     fn terminal_route_targets_pane() {
@@ -782,5 +810,13 @@ mod terminal_button_tests {
             terminal_route("w1:p2".into()),
             crate::Route::Terminal("w1:p2".into())
         );
+    }
+
+    #[test]
+    fn resolve_pane_id_prefers_snapshot_and_falls_back() {
+        let snap = sample_snapshot();
+        assert_eq!(resolve_pane_id(Some(&snap), "alpha"), "w1:p9");
+        assert_eq!(resolve_pane_id(Some(&snap), "ghost"), "ghost");
+        assert_eq!(resolve_pane_id(None, "alpha"), "alpha");
     }
 }

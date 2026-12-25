@@ -44,7 +44,7 @@ fn drain_once(
 ) {
     let _tick = live
         .panes
-        .with(|panes| panes.get(pane_id).map(|p| p.seq.frames));
+        .with(|panes| panes.get(pane_id).map(|p| (p.seq.frames, p.queue.len())));
     let (chunks, needs_resync, seq_last, frames) = live.drain_chunks(pane_id);
     if needs_resync {
         trigger_resync(live, pane_id, sig.resyncs);

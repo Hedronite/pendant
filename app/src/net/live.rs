@@ -112,9 +112,80 @@ enum Event {
     Down(Down),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WatchAction {
+    Watch,
+    Resync,
+    Unwatch,
+    None,
+}
+
+#[derive(Debug, Default)]
+struct WatchCounts(BTreeMap<String, usize>);
+
+impl WatchCounts {
+    fn acquire(&mut self, pane: &str) -> WatchAction {
+        let count = self.0.entry(pane.to_owned()).or_insert(0);
+        *count = count.saturating_add(1);
+        if *count == 1 {
+            WatchAction::Watch
+        } else {
+            WatchAction::Resync
+        }
+    }
+
+    fn release(&mut self, pane: &str) -> WatchAction {
+        let Some(count) = self.0.get_mut(pane) else {
+            return WatchAction::None;
+        };
+        *count = count.saturating_sub(1);
+        if *count == 0 {
+            self.0.remove(pane);
+            WatchAction::Unwatch
+        } else {
+            WatchAction::None
+        }
+    }
+}
+
+fn cmd_for_watch(action: WatchAction, pane: &str) -> Option<Cmd> {
+    match action {
+        WatchAction::Watch => Some(Cmd::Watch {
+            pane: pane.to_owned(),
+            cols: COLS,
+            rows: ROWS,
+        }),
+        WatchAction::Resync => Some(Cmd::Resync(pane.to_owned())),
+        WatchAction::Unwatch | WatchAction::None => None,
+    }
+}
+
+fn pending_drain(panes: &BTreeMap<String, PaneFeed>, pane: &str) -> (bool, Option<u64>, u64) {
+    panes.get(pane).map_or((false, None, 0), |feed| {
+        let has_work = !feed.queue.is_empty() || feed.queue.needs_resync();
+        (has_work, feed.queue.last_seq(), feed.queue.frames())
+    })
+}
+
+fn take_drained(
+    panes: &mut BTreeMap<String, PaneFeed>,
+    pane: &str,
+) -> Option<(Vec<crate::terminal::TerminalChunk>, bool, Option<u64>, u64)> {
+    panes.get_mut(pane).map(|feed| {
+        (
+            feed.queue.drain(),
+            feed.queue.take_resync(),
+            feed.queue.last_seq(),
+            feed.queue.frames(),
+        )
+    })
+}
+
 thread_local! {
     /// The worker's command channel, owned by the engine thread.
     static COMMANDS: RefCell<Option<Sender<Cmd>>> = const { RefCell::new(None) };
+    /// Reference counts for active pane watchers on the engine thread.
+    static WATCH_COUNTS: RefCell<WatchCounts> = RefCell::new(WatchCounts::default());
     /// The root's owner, where [`Live::spawn_detached`] runs tasks.
     static ROOT: RefCell<Option<Owner>> = const { RefCell::new(None) };
     /// Detached tasks still running, by id; each removes itself when done.
@@ -124,22 +195,30 @@ thread_local! {
 
 impl Live {
     /// Start frames for `pane` (the agent's `pane_id`).
+    ///
+    /// Reference-counted per pane: `0 -> 1` sends `Watch`, while additional
+    /// watchers (`n -> n + 1`) send `Resync` so the new view gets a full frame.
     pub fn watch(&self, pane: &str) {
-        trace(&format!("watch pane={pane}"));
-        command(Cmd::Watch {
-            pane: pane.to_owned(),
-            cols: COLS,
-            rows: ROWS,
-        });
+        let action = WATCH_COUNTS.with(|counts| counts.borrow_mut().acquire(pane));
+        if let Some(cmd) = cmd_for_watch(action, pane) {
+            trace(&format!("watch action={action:?} pane={pane}"));
+            command(cmd);
+        }
     }
 
-    /// Stop frames for `pane` and forget what it received.
+    /// Release one watch on `pane`.
+    ///
+    /// Only `1 -> 0` sends `Unwatch` and removes the pane's feed; `n -> n - 1`
+    /// keeps watching, and `0 -> 0` is a safe no-op.
     pub fn unwatch(&self, pane: &str) {
-        trace(&format!("unwatch pane={pane}"));
-        command(Cmd::Unwatch(pane.to_owned()));
-        self.panes.update(|panes| {
-            panes.remove(pane);
-        });
+        let action = WATCH_COUNTS.with(|counts| counts.borrow_mut().release(pane));
+        if action == WatchAction::Unwatch {
+            trace(&format!("unwatch pane={pane}"));
+            command(Cmd::Unwatch(pane.to_owned()));
+            self.panes.update(|panes| {
+                panes.remove(pane);
+            });
+        }
     }
 
     /// Ask the bridge to resend one full frame for `pane`.
@@ -149,22 +228,24 @@ impl Live {
     }
 
     /// Drains decoded terminal chunks for `pane`, returning `(chunks, needs_resync, last_seq, frames)`.
+    ///
+    /// Checks untracked first and returns without notifying subscribers when
+    /// the queue is empty and no resync is pending.
     pub fn drain_chunks(
         &self,
         pane: &str,
     ) -> (Vec<crate::terminal::TerminalChunk>, bool, Option<u64>, u64) {
-        let mut out = (Vec::new(), false, None, 0);
+        let (has_work, last_seq, frames) = self
+            .panes
+            .with_untracked(|panes| pending_drain(panes, pane));
+        if !has_work {
+            return (Vec::new(), false, last_seq, frames);
+        }
+        let mut out = None;
         self.panes.update(|panes| {
-            if let Some(feed) = panes.get_mut(pane) {
-                out = (
-                    feed.queue.drain(),
-                    feed.queue.take_resync(),
-                    feed.queue.last_seq(),
-                    feed.queue.frames(),
-                );
-            }
+            out = take_drained(panes, pane);
         });
-        out
+        out.unwrap_or((Vec::new(), false, last_seq, frames))
     }
 
     /// Runs `future` to its end under the app's root, not the caller's
@@ -811,5 +892,67 @@ mod tests {
     fn the_tls_config_builds_with_roots() {
         let config = tls_config();
         assert!(!config.alpn_protocols.iter().any(|p| p == b"h2"));
+    }
+
+    #[test]
+    fn watch_refcount_lifecycle() {
+        let mut counts = WatchCounts::default();
+        assert_eq!(counts.release("p1"), WatchAction::None);
+        assert_eq!(counts.acquire("p1"), WatchAction::Watch);
+        assert_eq!(counts.acquire("p1"), WatchAction::Resync);
+        assert_eq!(counts.acquire("p1"), WatchAction::Resync);
+        assert_eq!(counts.release("p1"), WatchAction::None);
+        assert_eq!(counts.release("p1"), WatchAction::None);
+        assert_eq!(counts.release("p1"), WatchAction::Unwatch);
+        assert_eq!(counts.release("p1"), WatchAction::None);
+        assert_eq!(counts.acquire("p1"), WatchAction::Watch);
+        assert!(matches!(
+            cmd_for_watch(WatchAction::Watch, "p1"),
+            Some(Cmd::Watch { pane, .. }) if pane == "p1"
+        ));
+        assert!(matches!(
+            cmd_for_watch(WatchAction::Resync, "p1"),
+            Some(Cmd::Resync(pane)) if pane == "p1"
+        ));
+        assert!(cmd_for_watch(WatchAction::Unwatch, "p1").is_none());
+        assert!(cmd_for_watch(WatchAction::None, "p1").is_none());
+    }
+
+    #[test]
+    fn pending_drain_reports_scrollback_empty_and_resync() {
+        let mut panes = BTreeMap::new();
+        assert_eq!(pending_drain(&panes, "p1"), (false, None, 0));
+        panes.insert("p1".to_owned(), PaneFeed::default());
+        assert_eq!(pending_drain(&panes, "p1"), (false, None, 0));
+        if let Some(feed) = panes.get_mut("p1") {
+            feed.queue.push_scrollback("initial text");
+        }
+        assert_eq!(pending_drain(&panes, "p1"), (true, None, 0));
+        let drained = take_drained(&mut panes, "p1");
+        assert_eq!(
+            drained.as_ref().map(|d| (d.0.len(), d.1, d.2, d.3)),
+            Some((1, false, None, 0))
+        );
+        assert!(take_drained(&mut panes, "missing").is_none());
+        assert_eq!(pending_drain(&panes, "p1"), (false, None, 0));
+        let gap = crate::net::ws::Frame {
+            v: 1,
+            pane: "p1".to_owned(),
+            seq: 1,
+            full: false,
+            width: 80,
+            height: 24,
+            bytes: "YQ==".to_owned(),
+        };
+        let gap2 = crate::net::ws::Frame {
+            seq: 5,
+            ..gap.clone()
+        };
+        if let Some(feed) = panes.get_mut("p1") {
+            assert_eq!(feed.queue.push_frame(&gap), Ok(()));
+            assert_eq!(feed.queue.push_frame(&gap2), Ok(()));
+            let _ = feed.queue.drain();
+        }
+        assert_eq!(pending_drain(&panes, "p1"), (true, Some(5), 2));
     }
 }

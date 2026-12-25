@@ -61,6 +61,7 @@ pub enum ChunkKind {
 
 /// One decoded chunk ready to be applied to `TerminalApi`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TerminalChunk {
     /// Whether to reset or append.
     pub kind: ChunkKind,
@@ -179,6 +180,11 @@ impl ChunkQueue {
         self.chunks.drain(..).collect()
     }
 
+    /// Returns whether a resync is currently pending without clearing it.
+    pub fn needs_resync(&self) -> bool {
+        self.needs_resync
+    }
+
     /// Clears and returns whether a resync should be requested from the bridge.
     pub fn take_resync(&mut self) -> bool {
         let needed = self.needs_resync;
@@ -276,6 +282,7 @@ impl ChunkQueue {
 
 /// Snapshot of terminal apply latency and throughput.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[non_exhaustive]
 pub struct MetricsSummary {
     /// Total frames recorded.
     pub n: usize,
@@ -487,7 +494,9 @@ mod tests {
         // Pushing a third chunk evicts scrollback and requests resync.
         assert_eq!(q.push_frame(&mk_frame(2, ChunkKind::Delta, b"def")), Ok(()));
         assert_eq!(q.dropped(), 1);
+        assert!(q.needs_resync());
         assert!(q.take_resync());
+        assert!(!q.needs_resync());
         assert!(!q.take_resync());
 
         // Sequence gap on incremental delta sets gap_resyncs and needs_resync.
