@@ -195,7 +195,7 @@ impl Store {
         store.launched()?;
         let _ = rx
             .recv()
-            .map_err(|_| StoreError::Worker("stopped".into()))?;
+            .map_err(|e| StoreError::Worker(format!("stopped ({e})")))?;
         Ok(store)
     }
 

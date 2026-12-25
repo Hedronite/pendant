@@ -185,9 +185,9 @@ pub(super) fn confined_note_path(
 ) -> Result<(String, PathBuf), StoreError> {
     let normalized = validate_rel_path(rel_path)?;
     let vault_canon = fs::canonicalize(vault)
-        .map_err(|_| StoreError::Path("vault directory unavailable".into()))?;
+        .map_err(|e| StoreError::Path(format!("vault directory unavailable ({:?})", e.kind())))?;
     let resolved = fs::canonicalize(vault_canon.join(&normalized))
-        .map_err(|_| StoreError::Path("note not found".into()))?;
+        .map_err(|e| StoreError::Path(format!("note not found ({:?})", e.kind())))?;
     if !resolved.starts_with(&vault_canon) {
         return Err(StoreError::Path("note path escapes vault".into()));
     }
@@ -462,22 +462,22 @@ mod tests {
         let vault = root.join("vault");
         let idx = root.join("index");
         fs::create_dir_all(vault.join("inbox"))
-            .map_err(|_| StoreError::Path("mkdir failed".into()))?;
+            .map_err(|e| StoreError::Path(format!("mkdir failed ({:?})", e.kind())))?;
         fs::write(
             vault.join("alpha.md"),
             "---\ntitle: Alpha Meta\n---\n# Alpha Heading\n\nSee [[inbox/beta]].\n",
         )
-        .map_err(|_| StoreError::Path("write alpha failed".into()))?;
+        .map_err(|e| StoreError::Path(format!("write alpha failed ({:?})", e.kind())))?;
         fs::write(
             vault.join("alpha-two.md"),
             "---\ntitle: Wrong Alpha\n---\n# Wrong\n",
         )
-        .map_err(|_| StoreError::Path("write alpha-two failed".into()))?;
+        .map_err(|e| StoreError::Path(format!("write alpha-two failed ({:?})", e.kind())))?;
         fs::write(
             vault.join("inbox/beta.md"),
             "# Beta\n\nBack to [[alpha]].\n",
         )
-        .map_err(|_| StoreError::Path("write beta failed".into()))?;
+        .map_err(|e| StoreError::Path(format!("write beta failed ({:?})", e.kind())))?;
         Store::open_for_read_test(
             Config {
                 vault,
