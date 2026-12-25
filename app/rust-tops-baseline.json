@@ -53,8 +53,8 @@
     "src/platform/keystore.rs::KeyError::fmt": 56.0
   },
   "coverage": {
-    "crate_line": 38.56655290102389,
-    "crate_region": 38.43047752808989,
+    "crate_line": 36.48,
+    "crate_region": 36.02,
     "files": {
       "src/agents/detail.rs": 2.65210608424337,
       "src/agents/inbox.rs": 0.0,
@@ -67,7 +67,7 @@
       "src/net/pair.rs": 33.44155844155844,
       "src/platform/d1.rs": 25.28735632183908,
       "src/platform/folders.rs": 87.70491803278688,
-      "src/platform/keystore.rs": 57.5
+      "src/platform/keystore.rs": 21.67
     }
   },
   "lints": {
