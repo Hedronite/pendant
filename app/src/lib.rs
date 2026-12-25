@@ -9,6 +9,7 @@
 
 pub mod agents;
 pub mod net;
+pub mod terminal;
 pub mod theme;
 
 #[path = "platform/d1.rs"]
@@ -51,6 +52,10 @@ pub enum Route {
     Pair(Option<net::pair::Payload>),
     /// The D1 folder probe (`pendant://d1`).
     D1,
+    /// Read-only native terminal view for a watched pane.
+    Terminal(String),
+    /// Offline deterministic ANSI flood benchmark (`pendant://terminal-bench`).
+    TerminalBench,
 }
 
 impl Route {
@@ -64,6 +69,8 @@ impl Route {
             // the payload.
             Self::Pair(_) => "pair".to_owned(),
             Self::D1 => "d1".to_owned(),
+            Self::Terminal(pane) => format!("terminal:{pane}"),
+            Self::TerminalBench => "terminal-bench".to_owned(),
         }
     }
 }
@@ -108,22 +115,33 @@ pub fn bridge() -> Result<net::Bridge, net::ConfigError> {
 /// The variable naming a page to open over the list at launch.
 pub const START_VAR: &str = "PENDANT_START";
 
+fn parse_start_route(raw: &str) -> Option<Route> {
+    match raw.trim() {
+        "inbox" => Some(Route::Inbox),
+        "pair" => Some(Route::Pair(None)),
+        "d1" => Some(Route::D1),
+        "terminal-bench" => Some(Route::TerminalBench),
+        other => other
+            .strip_prefix("agent:")
+            .filter(|id| !id.is_empty())
+            .map(|id| Route::Agent(id.to_owned()))
+            .or_else(|| {
+                other
+                    .strip_prefix("terminal:")
+                    .filter(|id| !id.is_empty())
+                    .map(|pane| Route::Terminal(pane.to_owned()))
+            }),
+    }
+}
+
 /// The stack at launch: the agent list, plus the page `start` names
 /// (`inbox` or `agent:<id>`), read from [`START_VAR`] at run time. A
 /// simulator launch passes it as `SIMCTL_CHILD_PENDANT_START`, so a check
 /// can open a page without taps. Anything else opens the list alone.
 pub fn start_routes(start: Option<&str>) -> Vec<Route> {
     let mut routes = vec![Route::Agents];
-    match start.map(str::trim) {
-        Some("inbox") => routes.push(Route::Inbox),
-        Some("pair") => routes.push(Route::Pair(None)),
-        Some("d1") => routes.push(Route::D1),
-        Some(other) => {
-            if let Some(id) = other.strip_prefix("agent:").filter(|id| !id.is_empty()) {
-                routes.push(Route::Agent(id.to_owned()));
-            }
-        }
-        None => {}
+    if let Some(route) = start.and_then(parse_start_route) {
+        routes.push(route);
     }
     routes
 }
@@ -169,6 +187,54 @@ pub fn is_d1_link(url: &str) -> bool {
         .is_some_and(|rest| rest.trim_end_matches('/') == "d1")
 }
 
+/// Whether `url` is the offline terminal benchmark link, `pendant://terminal-bench`.
+pub fn is_terminal_bench_link(url: &str) -> bool {
+    url.strip_prefix(SCHEME)
+        .and_then(|rest| rest.strip_prefix("://"))
+        .is_some_and(|rest| rest.trim_end_matches('/') == "terminal-bench")
+}
+
+/// Parses a `pendant://terminal/<pane>` deep link.
+pub fn terminal_link(url: &str) -> Option<String> {
+    url.strip_prefix(SCHEME)?
+        .strip_prefix("://terminal/")?
+        .trim_end_matches('/')
+        .strip_prefix("")
+        .filter(|pane| !pane.is_empty())
+        .map(str::to_owned)
+}
+
+fn route_for_link(url: &str) -> Option<Route> {
+    if let Some(payload) = pair_link(url) {
+        return Some(Route::Pair(Some(payload)));
+    }
+    if is_d1_link(url) {
+        return Some(Route::D1);
+    }
+    if is_terminal_bench_link(url) {
+        return Some(Route::TerminalBench);
+    }
+    terminal_link(url).map(Route::Terminal)
+}
+
+fn handle_link(routes: Signal<Vec<Route>>, url: &str) {
+    if let Some(route) = route_for_link(url) {
+        net::live::trace(&format!("link: {}", route.key()));
+        Nav { routes }.push(route);
+    } else {
+        net::live::trace("link: ignored");
+    }
+}
+
+fn spawn_link_listener(routes: Signal<Vec<Route>>) {
+    spawn(async move {
+        loop {
+            let url = next_url_scheme_open().await;
+            handle_link(routes, &url);
+        }
+    });
+}
+
 /// The root component.
 #[component]
 pub fn App() -> impl IntoElement {
@@ -179,20 +245,7 @@ pub fn App() -> impl IntoElement {
     let routes = signal(start_routes(start.as_deref()));
     // Links that open the app: `pendant://pair?code=<payload>` opens the
     // pairing page with the payload. Other links are ignored.
-    spawn(async move {
-        loop {
-            let url = next_url_scheme_open().await;
-            if let Some(payload) = pair_link(&url) {
-                net::live::trace("link: pairing payload received");
-                Nav { routes }.push(Route::Pair(Some(payload)));
-            } else if is_d1_link(&url) {
-                net::live::trace("link: d1 probe");
-                Nav { routes }.push(Route::D1);
-            } else {
-                net::live::trace("link: ignored");
-            }
-        }
-    });
+    spawn_link_listener(routes);
     let nav = Nav { routes };
     nav_stack().flex_1().child(each(
         move || routes.get(),
@@ -204,6 +257,8 @@ pub fn App() -> impl IntoElement {
                 Route::Inbox => agents::inbox(nav),
                 Route::Pair(payload) => agents::pairing(nav, payload),
                 Route::D1 => d1::d1(nav),
+                Route::Terminal(pane) => terminal::terminal_view(&pane),
+                Route::TerminalBench => terminal::terminal_bench(),
             };
             // The user went back natively (swipe, Android back): drop the
             // page and any above it.
@@ -294,5 +349,47 @@ mod link_tests {
         let route = Route::Pair(Some(payload));
         assert_eq!(route.key(), "pair");
         assert!(!format!("{route:?}").contains(NONCE));
+    }
+}
+
+#[cfg(test)]
+mod terminal_route_tests {
+    use super::{is_terminal_bench_link, start_routes, terminal_link, Route};
+
+    #[test]
+    fn terminal_routes_keys_and_links_parse_cleanly() {
+        assert_eq!(
+            start_routes(Some("terminal-bench")),
+            [Route::Agents, Route::TerminalBench]
+        );
+        assert_eq!(
+            start_routes(Some("terminal:w1:p2")),
+            [Route::Agents, Route::Terminal("w1:p2".into())]
+        );
+        assert_eq!(start_routes(Some("terminal:")), [Route::Agents]);
+        assert_eq!(Route::Terminal("w1:p2".into()).key(), "terminal:w1:p2");
+        assert_eq!(Route::TerminalBench.key(), "terminal-bench");
+        assert!(is_terminal_bench_link("pendant://terminal-bench"));
+        assert!(is_terminal_bench_link("pendant://terminal-bench/"));
+        assert!(!is_terminal_bench_link("pendant://terminal-benchx"));
+        assert_eq!(
+            terminal_link("pendant://terminal/w1:p2"),
+            Some("w1:p2".into())
+        );
+        assert_eq!(terminal_link("pendant://terminal/"), None);
+        assert_eq!(Route::Agents.key(), "agents");
+        assert_eq!(Route::Agent("w1:p1".into()).key(), "agent:w1:p1");
+        assert_eq!(Route::Inbox.key(), "inbox");
+        assert_eq!(Route::D1.key(), "d1");
+        assert_eq!(super::route_for_link("pendant://d1"), Some(Route::D1));
+        assert_eq!(
+            super::route_for_link("pendant://terminal-bench"),
+            Some(Route::TerminalBench)
+        );
+        assert_eq!(
+            super::route_for_link("pendant://terminal/w1:p2"),
+            Some(Route::Terminal("w1:p2".into()))
+        );
+        assert_eq!(super::route_for_link("https://example.com"), None);
     }
 }

@@ -30,7 +30,12 @@ density:
     - "unwrap only for programmer-invariant bugs"
     - "tests may be table-driven; production may not be copy-pasted"
 enforce: "ratchet"
-exemptions: []
+exemptions:
+  - layer: "coverage"
+    path: "src/terminal/view.rs"
+    owner: "pendant-maintainers"
+    expires: "2027-03-25"
+    reason: "pure nsh_base::Terminal UI widget wiring with no host nsh_testing dep in Pack 2b; logic lives in feed/palette/bench (>=90% covered) and view is verified live on iOS simulator terminal-bench"
 gates:
   coverage:
     branch_min_pct: null

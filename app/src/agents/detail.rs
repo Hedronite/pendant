@@ -305,7 +305,7 @@ pub fn detail(nav: Nav, id: String) -> NavPage {
                         view()
                             .flex_1()
                             .flex_col()
-                            .child(detail_body(live, body_id.into(), output))
+                            .child(detail_body(nav, live, body_id.into(), output))
                             .child(write_section(
                                 live,
                                 draft,
@@ -378,6 +378,7 @@ fn link_bar(live: Live) -> impl IntoElement {
 /// fetched output. One owned id per reactive closure: `SharedString` is an
 /// `Arc`, so the clones are cheap.
 fn detail_body(
+    nav: Nav,
     live: Live,
     id: SharedString,
     output: Resource<AgentDetail, String>,
@@ -451,22 +452,30 @@ fn detail_body(
         )
         .child(
             // The watched pane's frames, and what the watch sent first.
-            view().p_4().pb_2().flex_col().gap_2().child(
-                text(move || match feed(live, &id_feed) {
-                    Some(feed) => format!(
-                        "frames {} · seq {} · out of order {}",
-                        feed.seq.frames,
-                        feed.seq
-                            .last()
-                            .map(|seq| seq.to_string())
-                            .unwrap_or_else(|| "-".to_owned()),
-                        feed.seq.out_of_order
-                    ),
-                    None => "Not watching the pane yet.".to_owned(),
-                })
-                .text_size(px(12.0))
-                .text_color(rgb(theme::DIM)),
-            ),
+            view()
+                .p_4()
+                .pb_2()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    text(move || match feed(live, &id_feed) {
+                        Some(feed) => format!(
+                            "frames {} · seq {} · out of order {}",
+                            feed.seq.frames,
+                            feed.seq
+                                .last()
+                                .map(|seq| seq.to_string())
+                                .unwrap_or_else(|| "-".to_owned()),
+                            feed.seq.out_of_order
+                        ),
+                        None => "Not watching the pane yet.".to_owned(),
+                    })
+                    .text_size(px(12.0))
+                    .text_color(rgb(theme::DIM)),
+                )
+                .child(open_terminal_button(nav, live, id.to_string())),
         )
         .child(when(
             move || {
@@ -742,4 +751,72 @@ fn feed(live: Live, id: &str) -> Option<PaneFeed> {
             .map(|agent| agent.pane_id.clone())
     })?;
     live.panes.with(|panes| panes.get(&pane).cloned())
+}
+
+fn resolve_pane_id(snapshot: Option<&crate::net::Snapshot>, id: &str) -> String {
+    snapshot
+        .and_then(|snap| snap.agent(id))
+        .map_or_else(|| id.to_owned(), |agent| agent.pane_id.clone())
+}
+
+fn terminal_route(pane: String) -> crate::Route {
+    crate::Route::Terminal(pane)
+}
+
+fn open_terminal_button(nav: Nav, live: Live, id: String) -> impl IntoElement {
+    view()
+        .px_3()
+        .py_1()
+        .rounded(px(6.0))
+        .bg(rgb(theme::TEAL))
+        .test_id("open-terminal")
+        .on_press(move || {
+            let pane = live
+                .snapshot
+                .with_untracked(|snap| resolve_pane_id(snap.as_ref(), &id));
+            nav.push(terminal_route(pane));
+        })
+        .child(
+            text("Terminal")
+                .text_size(px(12.0))
+                .text_color(rgb(theme::TEXT)),
+        )
+}
+
+#[cfg(test)]
+mod terminal_button_tests {
+    use super::{resolve_pane_id, terminal_route};
+    use crate::net::{Agent, Snapshot};
+
+    fn sample_snapshot() -> Snapshot {
+        Snapshot {
+            agents: vec![Agent {
+                id: "alpha".into(),
+                name: Some("alpha".into()),
+                agent: Some("synth".into()),
+                status: "working".into(),
+                pane_id: "w1:p9".into(),
+                workspace_id: "ws-1".into(),
+                tab_id: None,
+                title: None,
+            }],
+            workspaces: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn terminal_route_targets_pane() {
+        assert_eq!(
+            terminal_route("w1:p2".into()),
+            crate::Route::Terminal("w1:p2".into())
+        );
+    }
+
+    #[test]
+    fn resolve_pane_id_prefers_snapshot_and_falls_back() {
+        let snap = sample_snapshot();
+        assert_eq!(resolve_pane_id(Some(&snap), "alpha"), "w1:p9");
+        assert_eq!(resolve_pane_id(Some(&snap), "ghost"), "ghost");
+        assert_eq!(resolve_pane_id(None, "alpha"), "alpha");
+    }
 }
