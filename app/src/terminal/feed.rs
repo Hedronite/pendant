@@ -426,8 +426,11 @@ mod tests {
         };
         let bad_err = decode_frame(&bad).err();
         assert!(matches!(bad_err, Some(DecodeError::InvalidBase64(_))));
+        assert_eq!(MAX_FRAME_BYTES, 1_048_576);
+        assert_eq!(MAX_BASE64_BYTES, 1_398_104);
+        assert_eq!(MAX_QUEUED_BYTES, 4_194_304);
         assert!(bad_err
-            .map(|e| e.to_string().contains("invalid base64"))
+            .map(|e| e.to_string().starts_with("invalid base64 terminal frame: "))
             .unwrap_or(false));
 
         let huge_encoded = ws::Frame {
@@ -442,10 +445,20 @@ mod tests {
                 max: MAX_BASE64_BYTES
             })
         );
-        assert!(huge_err
-            .map(|e| e.to_string().contains("exceeds cap"))
-            .unwrap_or(false));
+        assert_eq!(
+            huge_err.map(|e| e.to_string()),
+            Some(format!(
+                "terminal frame size {} exceeds cap {}",
+                MAX_BASE64_BYTES + 4,
+                MAX_BASE64_BYTES
+            ))
+        );
 
+        let exact_raw_ok = mk_frame(1, ChunkKind::Delta, &vec![b'x'; MAX_FRAME_BYTES]);
+        assert_eq!(
+            decode_frame(&exact_raw_ok).map(|c| c.bytes.len()),
+            Ok(MAX_FRAME_BYTES)
+        );
         let exact_raw_over = mk_frame(1, ChunkKind::Delta, &vec![b'x'; MAX_FRAME_BYTES + 1]);
         assert!(matches!(
             decode_frame(&exact_raw_over),
@@ -456,17 +469,51 @@ mod tests {
     #[test]
     fn queue_tracks_gaps_overflow_reset_and_scrollback() {
         let mut q = ChunkQueue::with_limits(2, 10);
+        assert_eq!(q.max_chunks, 2);
+        assert_eq!(q.max_bytes, 10);
         assert!(q.is_empty());
+        assert_eq!(q.last_seq(), None);
+        assert_eq!(q.gap_resyncs(), 0);
         assert!(!q.take_resync());
 
         q.push_scrollback("hi");
+        assert!(!q.is_empty());
         assert_eq!(q.len(), 1);
         assert_eq!(q.queued_bytes(), 2);
 
         assert_eq!(q.push_frame(&mk_frame(1, ChunkKind::Delta, b"abc")), Ok(()));
         assert_eq!(q.last_seq(), Some(1));
         assert_eq!(q.frames(), 1);
+        assert_eq!(q.gap_resyncs(), 0);
         assert!(!q.take_resync());
+
+        // Exact-limit byte fill does not evict when chunk count fits.
+        let mut q_bytes = ChunkQueue::with_limits(4, 6);
+        assert_eq!(
+            q_bytes.push_frame(&mk_frame(1, ChunkKind::Delta, b"abc")),
+            Ok(())
+        );
+        assert_eq!(
+            q_bytes.push_frame(&mk_frame(2, ChunkKind::Delta, b"def")),
+            Ok(())
+        );
+        assert_eq!(q_bytes.len(), 2);
+        assert_eq!(q_bytes.dropped(), 0);
+        assert!(!q_bytes.take_resync());
+        // One byte over max_bytes evicts the oldest chunk and flags resync.
+        assert_eq!(
+            q_bytes.push_frame(&mk_frame(3, ChunkKind::Delta, b"g")),
+            Ok(())
+        );
+        assert_eq!(q_bytes.dropped(), 1);
+        assert!(q_bytes.take_resync());
+        // Duplicate / lower seq does not trigger a gap resync.
+        assert_eq!(
+            q_bytes.push_frame(&mk_frame(2, ChunkKind::Delta, b"h")),
+            Ok(())
+        );
+        assert_eq!(q_bytes.gap_resyncs(), 0);
+        assert_eq!(q_bytes.last_seq(), Some(3));
 
         // Pushing a third chunk evicts scrollback and requests resync.
         assert_eq!(q.push_frame(&mk_frame(2, ChunkKind::Delta, b"def")), Ok(()));

@@ -75,17 +75,32 @@ mod tests {
         assert_eq!(frames.len(), 4);
         assert!(frames
             .first()
-            .is_some_and(|f| f.windows(4).any(|w| w == b"yes ")));
+            .and_then(|f| std::str::from_utf8(f).ok())
+            .is_some_and(|s| s.starts_with("\x1b[1;1H\x1b[31m") && s.contains("yes ")));
         assert!(frames
             .get(1)
             .and_then(|f| std::str::from_utf8(f).ok())
-            .is_some_and(|s| s.contains('┌')));
+            .is_some_and(|s| s.starts_with("\x1b[1;32m") && s.contains('┌')));
         assert!(frames
             .get(2)
-            .is_some_and(|f| f.windows(5).any(|w| w == b"38;2;")));
+            .and_then(|f| std::str::from_utf8(f).ok())
+            .is_some_and(|s| s.starts_with("\x1b[38;2;14;26;58m")));
         assert!(frames
             .get(3)
-            .is_some_and(|f| f.windows(11).any(|w| w == b"output line")));
+            .and_then(|f| std::str::from_utf8(f).ok())
+            .is_some_and(|s| s.contains("output line")));
+        let wrapped = String::from_utf8(synthetic_frame(24)).unwrap_or_default();
+        assert!(wrapped.starts_with("\x1b[1;1H\x1b[31m"));
+        let fg_wrap = String::from_utf8(synthetic_frame(6)).unwrap_or_default();
+        assert!(fg_wrap.starts_with("\x1b[1;31m"));
+
+        let t0 = Instant::now();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let dt = elapsed_us(t0);
+        assert!(
+            dt >= 1_000,
+            "elapsed_us should measure real ms sleep, got {dt}"
+        );
 
         let summary = run_host_bench(BENCH_FRAME_COUNT);
         assert_eq!(summary.n, BENCH_FRAME_COUNT);
