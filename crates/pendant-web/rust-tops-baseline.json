@@ -1,0 +1,16 @@
+{
+  "version": 2,
+  "crate": "pendant-web",
+  "functions": {},
+  "coverage": {
+    "crate_line": 85.71428571428571,
+    "files": {
+      "src/lib.rs": 85.71428571428571
+    }
+  },
+  "lints": {
+    "src/lib.rs::missing_debug_implementations": 2,
+    "src/lib.rs::missing_docs": 2
+  },
+  "suppressions": {}
+}

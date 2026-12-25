@@ -19,6 +19,7 @@ use crate::via::{stamp, Via};
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(8);
 
+/// Unix-socket client for a local herdr server with CLI fallback.
 #[derive(Clone, Debug)]
 pub struct HerdrClient {
     socket_path: PathBuf,
@@ -27,6 +28,7 @@ pub struct HerdrClient {
     next_id: Arc<AtomicU64>,
 }
 
+/// Parameters for creating a new herdr workspace or worktree.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct CreateWorktree {
     #[serde(default)]
