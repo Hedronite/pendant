@@ -55,7 +55,10 @@ thread_local! {
     static ACTIVE_SCOPES: RefCell<Vec<(u64, MainScope)>> = const { RefCell::new(Vec::new()) };
 }
 
-fn register_scope(url: Retained<NSURL>) -> Result<(u64, PathBuf), FolderError> {
+fn register_scope(
+    url: Retained<NSURL>,
+    keep: Option<&Path>,
+) -> Result<(u64, PathBuf, bool), FolderError> {
     // SAFETY: live file URL from the document picker or a resolved bookmark.
     let scoped = unsafe { url.startAccessingSecurityScopedResource() };
     let path_ns = url.path();
@@ -64,10 +67,11 @@ fn register_scope(url: Retained<NSURL>) -> Result<(u64, PathBuf), FolderError> {
         drop(scope);
         return Err(FolderError::Platform("the picked URL has no path".into()));
     };
+    let persisted = keep.is_some_and(|file| keep_bookmark(&scope.url, file).is_ok());
     let id = NEXT_SCOPE_ID.fetch_add(1, Ordering::Relaxed);
     let path = PathBuf::from(path_ns.to_string());
     ACTIVE_SCOPES.with(|scopes| scopes.borrow_mut().push((id, scope)));
-    Ok((id, path))
+    Ok((id, path, persisted))
 }
 
 fn release_scope(id: u64) {
@@ -161,8 +165,7 @@ fn report_reply(tx: Sender<Outcome>) -> ReplyFn {
 fn vault_reply(tx: Sender<VaultMeta>) -> ReplyFn {
     Box::new(move |url, keep| {
         let outcome = url.map_or(Err(FolderError::Cancelled), |u| {
-            let persisted = keep.is_some_and(|file| keep_bookmark(&u, file).is_ok());
-            register_scope(u).map(|(id, path)| (path, persisted, false, id))
+            register_scope(u, keep).map(|(id, path, persisted)| (path, persisted, false, id))
         });
         tx.send(outcome).ok();
     })
@@ -170,10 +173,7 @@ fn vault_reply(tx: Sender<VaultMeta>) -> ReplyFn {
 
 fn restore_vault_scope(bytes: &[u8], file: &Path) -> VaultMeta {
     let (url, is_stale) = resolve_bookmark(bytes)?;
-    if is_stale {
-        keep_bookmark(&url, file).ok();
-    }
-    register_scope(url).map(|(id, path)| (path, true, true, id))
+    register_scope(url, is_stale.then_some(file)).map(|(id, path, _)| (path, true, true, id))
 }
 
 /// Counts the folder at `url` inside its security scope (D1 probe).

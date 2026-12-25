@@ -206,7 +206,7 @@ public final class PendantFolders {
             lastError = ERROR_INVALID_NAME;
             return false;
         }
-        String[] segments = inboxRelDir.split("/");
+        String[] segments = inboxRelDir.split("/", -1);
         for (String seg : segments) {
             if (!isSafeName(seg)) {
                 lastError = ERROR_INVALID_NAME;

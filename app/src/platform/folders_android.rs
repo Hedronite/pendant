@@ -15,7 +15,7 @@ use super::{
     index_dir_hint, kept_file, mirror_dir, FolderError, FolderReport, SyncStats, VaultAccess,
 };
 
-const CLASS: &str = "com/hedronite/pendant/PendantFolders";
+const CLASS: &str = "com.hedronite.pendant.PendantFolders";
 const PICK_SECONDS: i32 = 120;
 
 const ERROR_CANCELLED: i32 = 1;
