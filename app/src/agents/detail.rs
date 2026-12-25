@@ -753,6 +753,10 @@ fn feed(live: Live, id: &str) -> Option<PaneFeed> {
     live.panes.with(|panes| panes.get(&pane).cloned())
 }
 
+fn terminal_route(pane: String) -> crate::Route {
+    crate::Route::Terminal(pane)
+}
+
 fn open_terminal_button(nav: Nav, pane: String) -> impl IntoElement {
     view()
         .px_3()
@@ -760,10 +764,23 @@ fn open_terminal_button(nav: Nav, pane: String) -> impl IntoElement {
         .rounded(px(6.0))
         .bg(rgb(theme::TEAL))
         .test_id("open-terminal")
-        .on_press(move || nav.push(crate::Route::Terminal(pane.clone())))
+        .on_press(move || nav.push(terminal_route(pane.clone())))
         .child(
             text("Terminal")
                 .text_size(px(12.0))
                 .text_color(rgb(theme::TEXT)),
         )
+}
+
+#[cfg(test)]
+mod terminal_button_tests {
+    use super::terminal_route;
+
+    #[test]
+    fn terminal_route_targets_pane() {
+        assert_eq!(
+            terminal_route("w1:p2".into()),
+            crate::Route::Terminal("w1:p2".into())
+        );
+    }
 }

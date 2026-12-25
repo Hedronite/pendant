@@ -11,6 +11,11 @@ use crate::terminal::feed::{FrameMetrics, MetricsSummary};
 /// Default synthetic frame count for §3f flood measurements (`>= 1000`).
 pub const BENCH_FRAME_COUNT: usize = 1200;
 
+/// Converts a `Duration` microsecond count to `u64`, saturating on overflow.
+pub fn elapsed_us(start: Instant) -> u64 {
+    u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX)
+}
+
 /// Builds one synthetic `observe`-shaped ANSI chunk exercising flood text,
 /// SGR colors, cursor positioning, and UTF-8 box drawing.
 pub fn synthetic_frame(index: usize) -> Vec<u8> {
@@ -21,11 +26,13 @@ pub fn synthetic_frame(index: usize) -> Vec<u8> {
             .into_bytes(),
         1 => format!("\x1b[1;{fg}m┌──────────────────────────────┐\x1b[0m\r\n│ status={index:04} ok=true        │\r\n└──────────────────────────────┘\r\n")
             .into_bytes(),
-        2 => format!("\x1b[38;2;{};{};{}mtruecolor chunk #{index:04} — payload\x1b[0m\r\n",
+        2 => format!(
+            "\x1b[38;2;{};{};{}mtruecolor chunk #{index:04} — payload\x1b[0m\r\n",
             (index * 7) % 256,
             (index * 13) % 256,
-            (index * 29) % 256)
-            .into_bytes(),
+            (index * 29) % 256
+        )
+        .into_bytes(),
         _ => format!("output line {index:04}: abcdefghijklmnopqrstuvwxyz 0123456789\r\n")
             .into_bytes(),
     }
@@ -45,8 +52,7 @@ pub fn run_host_bench(count: usize) -> MetricsSummary {
     for chunk in &frames {
         let start = Instant::now();
         emulator.feed(chunk);
-        let elapsed_us = start.elapsed().as_micros() as u64;
-        metrics.record(chunk.len(), elapsed_us);
+        metrics.record(chunk.len(), elapsed_us(start));
     }
     metrics.summary()
 }
@@ -67,10 +73,19 @@ mod tests {
     fn generator_covers_all_variants_and_host_bench_runs_cleanly() {
         let frames = generate_bench_frames(4);
         assert_eq!(frames.len(), 4);
-        assert!(frames[0].windows(4).any(|w| w == b"yes "));
-        assert!(std::str::from_utf8(&frames[1]).expect("utf8").contains('┌'));
-        assert!(frames[2].windows(5).any(|w| w == b"38;2;"));
-        assert!(frames[3].windows(11).any(|w| w == b"output line"));
+        assert!(frames
+            .first()
+            .is_some_and(|f| f.windows(4).any(|w| w == b"yes ")));
+        assert!(frames
+            .get(1)
+            .and_then(|f| std::str::from_utf8(f).ok())
+            .is_some_and(|s| s.contains('┌')));
+        assert!(frames
+            .get(2)
+            .is_some_and(|f| f.windows(5).any(|w| w == b"38;2;")));
+        assert!(frames
+            .get(3)
+            .is_some_and(|f| f.windows(11).any(|w| w == b"output line")));
 
         let summary = run_host_bench(BENCH_FRAME_COUNT);
         assert_eq!(summary.n, BENCH_FRAME_COUNT);

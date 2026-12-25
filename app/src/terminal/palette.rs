@@ -49,11 +49,13 @@ mod tests {
         let palette = pendant_palette();
         assert_eq!(palette.background, Some(rgb_hsla(theme::GRAPHITE)));
         assert_eq!(palette.foreground, Some(rgb_hsla(theme::TEXT)));
-        let ansi = palette.ansi.expect("ansi palette set");
+        let Some(ansi) = palette.ansi else {
+            panic!("ansi palette must be populated");
+        };
         assert_eq!(ansi.0.len(), 16);
-        assert_eq!(ansi.0[0], rgb_hsla(theme::GRAPHITE));
-        assert_eq!(ansi.0[3], rgb_hsla(theme::GOLD));
-        assert_eq!(ansi.0[7], rgb_hsla(theme::TEXT));
-        assert_eq!(ansi.0[15], rgb_hsla(0xFFFFFF));
+        assert_eq!(ansi.0.first().copied(), Some(rgb_hsla(theme::GRAPHITE)));
+        assert_eq!(ansi.0.get(3).copied(), Some(rgb_hsla(theme::GOLD)));
+        assert_eq!(ansi.0.get(7).copied(), Some(rgb_hsla(theme::TEXT)));
+        assert_eq!(ansi.0.get(15).copied(), Some(rgb_hsla(0xFFFFFF)));
     }
 }

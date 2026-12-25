@@ -443,22 +443,26 @@ fn drain(events: &Receiver<Event>, live: Live) {
 }
 
 /// Folds one message into the panes' state.
+fn record_frame(feed: &mut PaneFeed, frame: Frame) {
+    feed.seq.observe(frame.seq);
+    if frame.full {
+        feed.full_frames += 1;
+    }
+    trace(&format!(
+        "frame pane={} seq={} full={} frames={}",
+        frame.pane, frame.seq, frame.full, feed.seq.frames
+    ));
+    if let Err(err) = feed.queue.push_frame(&frame) {
+        trace(&format!("decode error pane={}: {err}", frame.pane));
+    }
+    feed.last = Some(frame);
+}
+
 pub fn apply(panes: &mut BTreeMap<String, PaneFeed>, down: Down) {
     match down {
         Down::Frame(frame) => {
             let feed = panes.entry(frame.pane.clone()).or_default();
-            feed.seq.observe(frame.seq);
-            if frame.full {
-                feed.full_frames += 1;
-            }
-            trace(&format!(
-                "frame pane={} seq={} full={} frames={}",
-                frame.pane, frame.seq, frame.full, feed.seq.frames
-            ));
-            if let Err(err) = feed.queue.push_frame(&frame) {
-                trace(&format!("decode error pane={}: {err}", frame.pane));
-            }
-            feed.last = Some(frame);
+            record_frame(feed, frame);
         }
         Down::Scrollback { pane, text, .. } => {
             let feed = panes.entry(pane).or_default();

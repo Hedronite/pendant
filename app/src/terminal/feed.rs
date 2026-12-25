@@ -237,31 +237,40 @@ impl ChunkQueue {
         self.frames = self.frames.saturating_add(1);
     }
 
-    fn enqueue(&mut self, chunk: TerminalChunk) {
-        let chunk_len = chunk.bytes.len();
-        if chunk.kind == ChunkKind::Reset {
-            self.dropped = self.dropped.saturating_add(self.chunks.len() as u64);
-            self.chunks.clear();
-            self.queued_bytes = 0;
-        }
+    fn clear_for_reset(&mut self) {
+        self.dropped = self.dropped.saturating_add(self.chunks.len() as u64);
+        self.chunks.clear();
+        self.queued_bytes = 0;
+    }
+
+    fn evict_for(&mut self, incoming: usize) {
         while self.chunks.len() >= self.max_chunks
-            || (self.queued_bytes.saturating_add(chunk_len) > self.max_bytes
+            || (self.queued_bytes.saturating_add(incoming) > self.max_bytes
                 && !self.chunks.is_empty())
         {
-            if let Some(evicted) = self.chunks.pop_front() {
-                self.queued_bytes = self.queued_bytes.saturating_sub(evicted.bytes.len());
-                self.dropped = self.dropped.saturating_add(1);
-                self.needs_resync = true;
-            }
-        }
-        if chunk_len <= self.max_bytes {
-            self.queued_bytes = self.queued_bytes.saturating_add(chunk_len);
-            self.total_bytes = self.total_bytes.saturating_add(chunk_len as u64);
-            self.chunks.push_back(chunk);
-        } else {
+            let Some(evicted) = self.chunks.pop_front() else {
+                break;
+            };
+            self.queued_bytes = self.queued_bytes.saturating_sub(evicted.bytes.len());
             self.dropped = self.dropped.saturating_add(1);
             self.needs_resync = true;
         }
+    }
+
+    fn enqueue(&mut self, chunk: TerminalChunk) {
+        let chunk_len = chunk.bytes.len();
+        if chunk.kind == ChunkKind::Reset {
+            self.clear_for_reset();
+        }
+        self.evict_for(chunk_len);
+        if chunk_len > self.max_bytes {
+            self.dropped = self.dropped.saturating_add(1);
+            self.needs_resync = true;
+            return;
+        }
+        self.queued_bytes = self.queued_bytes.saturating_add(chunk_len);
+        self.total_bytes = self.total_bytes.saturating_add(chunk_len as u64);
+        self.chunks.push_back(chunk);
     }
 }
 
@@ -374,11 +383,11 @@ pub fn format_metrics_footer(
 mod tests {
     use super::*;
 
-    fn mk_frame(seq: u64, full: bool, raw: &[u8]) -> ws::Frame {
+    fn mk_frame(seq: u64, kind: ChunkKind, raw: &[u8]) -> ws::Frame {
         ws::Frame {
             v: ws::VERSION,
             pane: "w1:p1".to_owned(),
-            full,
+            full: kind == ChunkKind::Reset,
             seq,
             bytes: STANDARD.encode(raw),
             width: 80,
@@ -388,33 +397,46 @@ mod tests {
 
     #[test]
     fn decode_frame_handles_delta_and_reset() {
-        let delta = mk_frame(2, false, b"\x1b[32mhi\x1b[0m");
-        let chunk = decode_frame(&delta).expect("valid delta");
-        assert_eq!(chunk.kind, ChunkKind::Delta);
-        assert_eq!(chunk.seq, 2);
-        assert_eq!(chunk.bytes, b"\x1b[32mhi\x1b[0m");
+        let delta = mk_frame(2, ChunkKind::Delta, b"\x1b[32mhi\x1b[0m");
+        assert_eq!(
+            decode_frame(&delta),
+            Ok(TerminalChunk {
+                kind: ChunkKind::Delta,
+                seq: 2,
+                bytes: b"\x1b[32mhi\x1b[0m".to_vec(),
+            })
+        );
 
-        let full = mk_frame(3, true, b"reset");
-        let chunk = decode_frame(&full).expect("valid full");
-        assert_eq!(chunk.kind, ChunkKind::Reset);
-        assert_eq!(chunk.seq, 3);
+        let full = mk_frame(3, ChunkKind::Reset, b"reset");
+        assert_eq!(
+            decode_frame(&full),
+            Ok(TerminalChunk {
+                kind: ChunkKind::Reset,
+                seq: 3,
+                bytes: b"reset".to_vec(),
+            })
+        );
     }
 
     #[test]
     fn decode_frame_rejects_bad_base64_and_oversize() {
         let bad = ws::Frame {
             bytes: "!!!not-base64!!!".to_owned(),
-            ..mk_frame(1, false, b"")
+            ..mk_frame(1, ChunkKind::Delta, b"")
         };
-        let err = decode_frame(&bad).expect_err("bad base64 must fail");
+        let Err(err) = decode_frame(&bad) else {
+            panic!("bad base64 must fail");
+        };
         assert!(matches!(err, DecodeError::InvalidBase64(_)));
         assert!(err.to_string().contains("invalid base64"));
 
         let huge_encoded = ws::Frame {
             bytes: "A".repeat(MAX_BASE64_BYTES + 4),
-            ..mk_frame(1, false, b"")
+            ..mk_frame(1, ChunkKind::Delta, b"")
         };
-        let err = decode_frame(&huge_encoded).expect_err("oversize encoded must fail");
+        let Err(err) = decode_frame(&huge_encoded) else {
+            panic!("oversize encoded must fail");
+        };
         assert_eq!(
             err,
             DecodeError::TooLarge {
@@ -424,7 +446,7 @@ mod tests {
         );
         assert!(err.to_string().contains("exceeds cap"));
 
-        let exact_raw_over = mk_frame(1, false, &vec![b'x'; MAX_FRAME_BYTES + 1]);
+        let exact_raw_over = mk_frame(1, ChunkKind::Delta, &vec![b'x'; MAX_FRAME_BYTES + 1]);
         assert!(matches!(
             decode_frame(&exact_raw_over),
             Err(DecodeError::TooLarge { .. })
@@ -441,34 +463,39 @@ mod tests {
         assert_eq!(q.len(), 1);
         assert_eq!(q.queued_bytes(), 2);
 
-        q.push_frame(&mk_frame(1, false, b"abc")).expect("f1");
+        assert_eq!(q.push_frame(&mk_frame(1, ChunkKind::Delta, b"abc")), Ok(()));
         assert_eq!(q.last_seq(), Some(1));
         assert_eq!(q.frames(), 1);
         assert!(!q.take_resync());
 
         // Pushing a third chunk evicts scrollback and requests resync.
-        q.push_frame(&mk_frame(2, false, b"def")).expect("f2");
+        assert_eq!(q.push_frame(&mk_frame(2, ChunkKind::Delta, b"def")), Ok(()));
         assert_eq!(q.dropped(), 1);
         assert!(q.take_resync());
         assert!(!q.take_resync());
 
         // Sequence gap on incremental delta sets gap_resyncs and needs_resync.
-        q.push_frame(&mk_frame(5, false, b"gap")).expect("f5");
+        assert_eq!(q.push_frame(&mk_frame(5, ChunkKind::Delta, b"gap")), Ok(()));
         assert_eq!(q.gap_resyncs(), 1);
         assert!(q.take_resync());
 
         // Full reset clears stale queued chunks first.
-        q.push_frame(&mk_frame(6, true, b"full")).expect("f6");
+        assert_eq!(
+            q.push_frame(&mk_frame(6, ChunkKind::Reset, b"full")),
+            Ok(())
+        );
         let drained = q.drain();
         assert_eq!(drained.len(), 1);
-        assert_eq!(drained[0].kind, ChunkKind::Reset);
+        assert_eq!(drained.first().map(|c| c.kind), Some(ChunkKind::Reset));
         assert!(q.is_empty());
         assert_eq!(q.queued_bytes(), 0);
         assert!(q.total_bytes() >= 4);
 
         // Single chunk exceeding max_bytes is dropped and flags resync.
-        q.push_frame(&mk_frame(7, false, b"0123456789abcdef"))
-            .expect("decodes ok");
+        assert_eq!(
+            q.push_frame(&mk_frame(7, ChunkKind::Delta, b"0123456789abcdef")),
+            Ok(())
+        );
         assert!(q.is_empty());
         assert!(q.take_resync());
         assert_eq!(ChunkQueue::default().max_chunks, MAX_QUEUED_CHUNKS);
