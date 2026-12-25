@@ -74,7 +74,9 @@ async fn run() -> Result<Value, String> {
             .filter(|id| !id.is_empty())
             .map(str::to_string)
             .ok_or_else(|| {
-                format!("workspace.create returned no pane, so the marker check did not run: {created}")
+                format!(
+                    "workspace.create returned no pane, so the marker check did not run: {created}"
+                )
             })?;
         let created_id = id.clone();
         (id, Some(created_id))
@@ -132,7 +134,10 @@ async fn run() -> Result<Value, String> {
         .await
         .map_err(|err| format!("send marker: {err}"))?;
     client
-        .rpc("pane.send_keys", json!({ "pane_id": pane, "keys": ["enter"] }))
+        .rpc(
+            "pane.send_keys",
+            json!({ "pane_id": pane, "keys": ["enter"] }),
+        )
         .await
         .map_err(|err| format!("enter marker: {err}"))?;
     tokio::time::sleep(Duration::from_millis(400)).await;
@@ -185,7 +190,10 @@ async fn run() -> Result<Value, String> {
         .await
         .map_err(|err| format!("send incr: {err}"))?;
     client
-        .rpc("pane.send_keys", json!({ "pane_id": pane, "keys": ["enter"] }))
+        .rpc(
+            "pane.send_keys",
+            json!({ "pane_id": pane, "keys": ["enter"] }),
+        )
         .await
         .map_err(|err| format!("enter incr: {err}"))?;
     frames_a.extend(read_frames(&mut solo, 4, Duration::from_secs(3)).await);
@@ -224,12 +232,10 @@ async fn run() -> Result<Value, String> {
         (Some(before), Some(after)) => before != after,
         _ => false,
     };
-    let observe_cmd = format!(
-        "herdr --session {session} terminal session observe {pane} --cols 40 --rows 20"
-    );
-    let layout_cmd = format!(
-        "socket pane.layout {{\"pane_id\":\"{pane}\"}} before and after {observe_cmd}"
-    );
+    let observe_cmd =
+        format!("herdr --session {session} terminal session observe {pane} --cols 40 --rows 20");
+    let layout_cmd =
+        format!("socket pane.layout {{\"pane_id\":\"{pane}\"}} before and after {observe_cmd}");
 
     let marker_socket = socket_text.contains(MARKER);
     let marker_cli = cli_text.contains(MARKER);
@@ -374,10 +380,7 @@ async fn collect_status(events: &mut pendant_herdr::EventStream) -> Result<Vec<V
         if event.get("seq").and_then(Value::as_u64).is_none() {
             return Err("subscribe event has no seq".into());
         }
-        let name = event
-            .get("event")
-            .and_then(Value::as_str)
-            .unwrap_or("");
+        let name = event.get("event").and_then(Value::as_str).unwrap_or("");
         if name.contains("agent_status") {
             let status = event
                 .pointer("/data/agent_status")

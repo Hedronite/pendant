@@ -45,7 +45,10 @@ impl HerdrClient {
     /// Subscribe and leave the socket open. Does not fall back to the CLI:
     /// a one-shot CLI command cannot carry the stream, and a connect failure
     /// here is an error.
-    pub async fn subscribe_events(&self, subscriptions: &[Value]) -> Result<Subscription, HerdrError> {
+    pub async fn subscribe_events(
+        &self,
+        subscriptions: &[Value],
+    ) -> Result<Subscription, HerdrError> {
         let id = self.alloc_id();
         let request = RpcRequest::new(
             id.clone(),
@@ -70,7 +73,9 @@ impl HerdrClient {
         };
         let parsed: RpcResponse = serde_json::from_str(ack_line.trim())?;
         if let Some(reply_id) = parsed.id.as_deref() {
-            if !reply_id.is_empty() && reply_id != id && !reply_id.starts_with(&format!("{id}:sub:"))
+            if !reply_id.is_empty()
+                && reply_id != id
+                && !reply_id.starts_with(&format!("{id}:sub:"))
             {
                 return Err(HerdrError::Rpc {
                     code: "bad_id".into(),
@@ -134,20 +139,30 @@ mod tests {
             let id = req["id"].as_str().unwrap().to_string();
 
             line.clear();
-            let second = tokio::time::timeout(Duration::from_millis(40), reader.read_line(&mut line)).await;
-            assert!(second.is_err(), "client wrote again before the ack; that is a poll");
+            let second =
+                tokio::time::timeout(Duration::from_millis(40), reader.read_line(&mut line)).await;
+            assert!(
+                second.is_err(),
+                "client wrote again before the ack; that is a poll"
+            );
 
             let ack = json!({
                 "id": id,
                 "result": { "type": "subscription_started" }
             });
-            write.write_all(format!("{ack}\n").as_bytes()).await.unwrap();
+            write
+                .write_all(format!("{ack}\n").as_bytes())
+                .await
+                .unwrap();
             write.flush().await.unwrap();
 
             line.clear();
             let after_ack =
                 tokio::time::timeout(Duration::from_millis(40), reader.read_line(&mut line)).await;
-            assert!(after_ack.is_err(), "client wrote again after the ack; that is a poll");
+            assert!(
+                after_ack.is_err(),
+                "client wrote again after the ack; that is a poll"
+            );
 
             let idle = json!({
                 "event": "pane.agent_status_changed",

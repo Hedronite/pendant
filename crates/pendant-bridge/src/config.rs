@@ -6,6 +6,7 @@ use pendant_herdr::{expand_path, DEFAULT_SOCKET_PATH};
 use crate::bind::{parse_bind, BindError, DEFAULT_BIND};
 use crate::error::BridgeError;
 
+/// Runtime configuration for the loopback bridge process.
 #[derive(Debug, Clone)]
 pub struct Config {
     pub bind: SocketAddr,

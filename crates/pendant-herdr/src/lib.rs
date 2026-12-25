@@ -23,9 +23,7 @@ mod via;
 pub use client::{CreateWorktree, HerdrClient};
 pub use error::HerdrError;
 pub use observe::{ObserveSession, TerminalFrame};
-pub use paths::{
-    default_socket_path, expand_path, home_dir, named_session, DEFAULT_SOCKET_PATH,
-};
+pub use paths::{default_socket_path, expand_path, home_dir, named_session, DEFAULT_SOCKET_PATH};
 pub use protocol::{RpcError, RpcRequest, RpcResponse};
 pub use snapshot::{AgentRecord, InboxItem, Snapshot, WorkspaceRecord};
 pub use subscribe::{EventStream, Subscription};

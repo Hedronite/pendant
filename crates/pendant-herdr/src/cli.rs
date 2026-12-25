@@ -68,15 +68,13 @@ async fn run_herdr(
     if let Some(name) = crate::paths::named_session(socket) {
         cmd.env("HERDR_SESSION", name);
     }
-    let output = cmd.output()
-        .await
-        .map_err(|err| {
-            if err.kind() == std::io::ErrorKind::NotFound {
-                HerdrError::CliMissing
-            } else {
-                HerdrError::Io(err)
-            }
-        })?;
+    let output = cmd.output().await.map_err(|err| {
+        if err.kind() == std::io::ErrorKind::NotFound {
+            HerdrError::CliMissing
+        } else {
+            HerdrError::Io(err)
+        }
+    })?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         if let Ok(parsed) = serde_json::from_str::<Value>(&stderr) {

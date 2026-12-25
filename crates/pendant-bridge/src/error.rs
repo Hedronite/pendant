@@ -2,6 +2,7 @@ use std::net::SocketAddr;
 
 use thiserror::Error;
 
+/// Top-level error type returned by bridge startup and handlers.
 #[derive(Debug, Error)]
 pub enum BridgeError {
     #[error("invalid PENDANT_BIND {input:?}: {message}")]
