@@ -63,7 +63,7 @@ fn action(id: &'static str, label: &'static str, press: impl Fn() + 'static) -> 
         .role(AccessibilityRole::Button)
 }
 
-pub fn d1(nav: Nav) -> Screen {
+pub fn d1(nav: Nav) -> NavPage {
     let page = Owner::current();
     let picked = signal(String::from("No folder picked yet."));
     let kept = signal(String::from("Checking kept access…"));

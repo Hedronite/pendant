@@ -27,7 +27,7 @@ fn detached_pair(future: impl Future<Output = ()> + 'static) {
 /// The pairing page. A payload carried by a `pendant://` link pairs at
 /// once; otherwise the payload is pasted or typed, then paired. Every path
 /// spends one biometric — the pair signature.
-pub fn pairing(nav: Nav, payload: Option<Payload>) -> Screen {
+pub fn pairing(nav: Nav, payload: Option<Payload>) -> NavPage {
     let live = live();
     let draft = signal(String::new());
 
@@ -153,7 +153,7 @@ fn pair_controls(live: Live, draft: Signal<String>) -> impl IntoElement {
                     enabled,
                     move || {
                         spawn(async move {
-                            let text = clipboard_string().await;
+                            let text = clipboard_text().await;
                             if !text.trim().is_empty() {
                                 draft.set(text);
                             }

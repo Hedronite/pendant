@@ -57,7 +57,7 @@ pub(crate) fn wt_stamp() -> String {
 
 /// One agent, pushed with `Route::Agent(id)`. The id the bridge resolves
 /// (`w1:p2`, a name) is the page's title and the route's key.
-pub fn detail(nav: Nav, id: String) -> Screen {
+pub fn detail(nav: Nav, id: String) -> NavPage {
     let live = live();
 
     // herdr's recent output for the agent, fetched once on mount.

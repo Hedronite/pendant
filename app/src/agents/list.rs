@@ -21,7 +21,7 @@ fn open_inbox(nav: Nav) -> impl IntoElement {
 /// The agent list, the app's bottom page. The link state and the agent
 /// count sit above the list; the snapshot refreshes itself every few
 /// seconds, so there is no refresh control to wire.
-pub fn list(nav: Nav) -> Screen {
+pub fn list(nav: Nav) -> NavPage {
     let live = live();
 
     nav_page()
@@ -81,7 +81,7 @@ pub fn list(nav: Nav) -> Screen {
                     move || error_line(move || live.error.get().unwrap_or_default().into()),
                 ))
                 .child(
-                    virtual_list(
+                    nsh_core::prelude::list(
                         move || {
                             live.snapshot
                                 .with(|snap| snap.as_ref().map_or(0, |snap| snap.agents.len()))
