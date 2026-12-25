@@ -21,6 +21,10 @@ pub mod folders;
 #[path = "platform/keystore.rs"]
 pub mod keystore;
 
+/// Pure vault-mirror path sanitization and delta-sync planning.
+#[path = "notes/mirror.rs"]
+pub mod mirror;
+
 #[path = "notes/store.rs"]
 mod store;
 pub use store::*;
