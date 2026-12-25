@@ -507,19 +507,6 @@ mod tests {
         assert_eq!(q.queued_bytes(), 0);
         assert!(q.total_bytes() >= 4);
 
-        // Single chunk exactly at max_bytes is kept; exceeding it drops and flags resync.
-        assert_eq!(
-            q.push_frame(&mk_frame(7, ChunkKind::Delta, b"0123456789")),
-            Ok(())
-        );
-        assert_eq!(q.len(), 1);
-        assert!(!q.take_resync());
-        assert_eq!(
-            q.push_frame(&mk_frame(8, ChunkKind::Delta, b"0123456789abcdef")),
-            Ok(())
-        );
-        assert!(q.is_empty());
-        assert!(q.take_resync());
         assert_eq!(ChunkQueue::default().max_chunks, MAX_QUEUED_CHUNKS);
     }
 
@@ -585,5 +572,22 @@ mod tests {
         assert_eq!(MAX_FRAME_BYTES, 1_048_576);
         assert_eq!(MAX_BASE64_BYTES, 1_398_104);
         assert_eq!(MAX_QUEUED_BYTES, 4_194_304);
+    }
+
+    #[test]
+    fn queue_single_chunk_exact_and_over_max_bytes() {
+        let mut q = ChunkQueue::with_limits(2, 10);
+        assert_eq!(
+            q.push_frame(&mk_frame(7, ChunkKind::Delta, b"0123456789")),
+            Ok(())
+        );
+        assert_eq!(q.len(), 1);
+        assert!(!q.take_resync());
+        assert_eq!(
+            q.push_frame(&mk_frame(8, ChunkKind::Delta, b"0123456789abcdef")),
+            Ok(())
+        );
+        assert!(q.is_empty());
+        assert!(q.take_resync());
     }
 }
