@@ -18,6 +18,22 @@ fn open_inbox(nav: Nav) -> impl IntoElement {
         .role(AccessibilityRole::Button)
 }
 
+fn header_actions(nav: Nav) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .gap_4()
+        .child(
+            text("Notes")
+                .test_id("open-notes")
+                .text_size(px(15.0))
+                .text_color(rgb(theme::TEAL))
+                .on_press(move || nav.push(Route::Notes))
+                .role(AccessibilityRole::Button),
+        )
+        .child(open_inbox(nav))
+}
+
 /// The agent list, the app's bottom page. The link state and the agent
 /// count sit above the list; the snapshot refreshes itself every few
 /// seconds, so there is no refresh control to wire.
@@ -42,7 +58,7 @@ pub fn list(nav: Nav) -> NavPage {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(theme::TEXT)),
                 )
-                .child(open_inbox(nav)),
+                .child(header_actions(nav)),
         )
         .child(
             view()

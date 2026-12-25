@@ -8,6 +8,7 @@
 
 pub mod agents;
 pub mod net;
+pub mod notes;
 pub mod terminal;
 pub mod theme;
 
@@ -56,6 +57,14 @@ pub enum Route {
     Terminal(String),
     /// Offline deterministic ANSI flood benchmark (`pendant://terminal-bench`).
     TerminalBench,
+    /// Offline native Notes home (`pendant://notes`).
+    Notes,
+    /// Offline note reader for one vault-relative Markdown path.
+    Note(String),
+    /// Non-overwriting Quick Capture (`pendant://notes/capture`).
+    NoteCapture,
+    /// Deterministic synthetic 28-note fixture smoke mode (`PENDANT_START=notes-fixture`).
+    NotesFixture,
 }
 
 impl Route {
@@ -71,7 +80,18 @@ impl Route {
             Self::D1 => "d1".to_owned(),
             Self::Terminal(pane) => format!("terminal:{pane}"),
             Self::TerminalBench => "terminal-bench".to_owned(),
+            other => notes_key(other),
         }
+    }
+}
+
+fn notes_key(route: &Route) -> String {
+    match route {
+        Route::Notes => "notes".to_owned(),
+        Route::Note(path) => format!("note:{path}"),
+        Route::NoteCapture => "note-capture".to_owned(),
+        Route::NotesFixture => "notes-fixture".to_owned(),
+        _ => "agents".to_owned(),
     }
 }
 
@@ -121,17 +141,30 @@ fn parse_start_route(raw: &str) -> Option<Route> {
         "pair" => Some(Route::Pair(None)),
         "d1" => Some(Route::D1),
         "terminal-bench" => Some(Route::TerminalBench),
-        other => other
-            .strip_prefix("agent:")
-            .filter(|id| !id.is_empty())
-            .map(|id| Route::Agent(id.to_owned()))
-            .or_else(|| {
-                other
-                    .strip_prefix("terminal:")
-                    .filter(|id| !id.is_empty())
-                    .map(|pane| Route::Terminal(pane.to_owned()))
-            }),
+        other => parse_notes_start(other).or_else(|| parse_prefixed_start(other)),
     }
+}
+
+fn parse_notes_start(raw: &str) -> Option<Route> {
+    match raw {
+        "notes" => Some(Route::Notes),
+        "notes-capture" => Some(Route::NoteCapture),
+        "notes-fixture" => Some(Route::NotesFixture),
+        _ => None,
+    }
+}
+
+fn parse_prefixed_start(other: &str) -> Option<Route> {
+    other
+        .strip_prefix("agent:")
+        .filter(|id| !id.is_empty())
+        .map(|id| Route::Agent(id.to_owned()))
+        .or_else(|| {
+            other
+                .strip_prefix("terminal:")
+                .filter(|id| !id.is_empty())
+                .map(|pane| Route::Terminal(pane.to_owned()))
+        })
 }
 
 /// The stack at launch: the agent list, plus the page `start` names
@@ -214,7 +247,20 @@ fn route_for_link(url: &str) -> Option<Route> {
     if is_terminal_bench_link(url) {
         return Some(Route::TerminalBench);
     }
-    terminal_link(url).map(Route::Terminal)
+    notes_link(url).or_else(|| terminal_link(url).map(Route::Terminal))
+}
+
+/// Parses `pendant://notes` and `pendant://notes/capture` deep links.
+pub fn notes_link(url: &str) -> Option<Route> {
+    let rest = url
+        .strip_prefix(SCHEME)?
+        .strip_prefix("://")?
+        .trim_end_matches('/');
+    match rest {
+        "notes" => Some(Route::Notes),
+        "notes/capture" => Some(Route::NoteCapture),
+        _ => None,
+    }
 }
 
 fn handle_link(routes: Signal<Vec<Route>>, url: &str) {
@@ -259,6 +305,7 @@ pub fn App() -> impl IntoElement {
                 Route::D1 => d1::d1(nav),
                 Route::Terminal(pane) => terminal::terminal_view(&pane),
                 Route::TerminalBench => terminal::terminal_bench(),
+                other => notes::open_notes_page(nav, other),
             };
             // The user went back natively (swipe, Android back): drop the
             // page and any above it.
@@ -391,5 +438,45 @@ mod terminal_route_tests {
             Some(Route::Terminal("w1:p2".into()))
         );
         assert_eq!(super::route_for_link("https://example.com"), None);
+    }
+}
+
+#[cfg(test)]
+mod notes_route_tests {
+    use super::{notes_link, route_for_link, start_routes, Route};
+
+    #[test]
+    fn notes_routes_keys_start_vars_and_links_parse_cleanly() {
+        assert_eq!(start_routes(Some("notes")), [Route::Agents, Route::Notes]);
+        assert_eq!(
+            start_routes(Some("notes-fixture")),
+            [Route::Agents, Route::NotesFixture]
+        );
+        assert_eq!(
+            start_routes(Some("notes-capture")),
+            [Route::Agents, Route::NoteCapture]
+        );
+        assert_eq!(Route::Notes.key(), "notes");
+        assert_eq!(Route::Note("welcome.md".into()).key(), "note:welcome.md");
+        assert_eq!(Route::NoteCapture.key(), "note-capture");
+        assert_eq!(Route::NotesFixture.key(), "notes-fixture");
+        assert_eq!(notes_link("pendant://notes"), Some(Route::Notes));
+        assert_eq!(notes_link("pendant://notes/"), Some(Route::Notes));
+        assert_eq!(
+            notes_link("pendant://notes/capture"),
+            Some(Route::NoteCapture)
+        );
+        assert_eq!(
+            notes_link("pendant://notes/capture/"),
+            Some(Route::NoteCapture)
+        );
+        assert_eq!(notes_link("pendant://notes/other"), None);
+        assert_eq!(notes_link("https://notes"), None);
+        assert_eq!(route_for_link("pendant://notes"), Some(Route::Notes));
+        assert_eq!(
+            route_for_link("pendant://notes/capture"),
+            Some(Route::NoteCapture)
+        );
+        assert_eq!(super::notes_key(&Route::Agents), "agents");
     }
 }

@@ -36,6 +36,16 @@ exemptions:
     owner: "pendant-maintainers"
     expires: "2027-03-25"
     reason: "pure nsh_base::Terminal UI widget wiring with no host nsh_testing dep in Pack 2b; logic lives in feed/palette/bench (>=90% covered) and view is verified live on iOS simulator terminal-bench"
+  - layer: "coverage"
+    path: "src/notes/view.rs"
+    owner: "pendant-maintainers"
+    expires: "2027-03-25"
+    reason: "thin nsh UI widget wiring with no host nsh_testing dep in Pack 4b; pure logic lives in notes/{model,state,fixture}.rs (>=90% covered) and view is verified live on iOS simulator notes-fixture in G4"
+  - layer: "coverage"
+    path: "src/notes/view_pages.rs"
+    owner: "pendant-maintainers"
+    expires: "2027-03-25"
+    reason: "reader and capture nsh UI widget wiring split from src/notes/view.rs; pure logic lives in notes/{model,state,fixture}.rs (>=90% covered) and pages are verified live on iOS simulator notes-fixture in G4"
 gates:
   coverage:
     branch_min_pct: null
