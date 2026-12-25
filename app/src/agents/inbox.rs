@@ -11,7 +11,7 @@ use crate::{Nav, Route};
 /// The inbox, pushed with `Route::Inbox`. The live link refreshes the
 /// events every few seconds; WebSocket-driven updates wait on a PM ruling
 /// (SPEC-shell G1).
-pub fn inbox(nav: Nav) -> Screen {
+pub fn inbox(nav: Nav) -> NavPage {
     let live = live();
 
     nav_page()
@@ -27,7 +27,7 @@ pub fn inbox(nav: Nav) -> Screen {
                     move || error_line(move || live.error.get().unwrap_or_default().into()),
                 ))
                 .child(
-                    virtual_list(
+                    list(
                         move || live.inbox.with(Vec::len),
                         move |at| {
                             view()
