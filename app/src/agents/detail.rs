@@ -305,7 +305,7 @@ pub fn detail(nav: Nav, id: String) -> NavPage {
                         view()
                             .flex_1()
                             .flex_col()
-                            .child(detail_body(live, body_id.into(), output))
+                            .child(detail_body(nav, live, body_id.into(), output))
                             .child(write_section(
                                 live,
                                 draft,
@@ -378,6 +378,7 @@ fn link_bar(live: Live) -> impl IntoElement {
 /// fetched output. One owned id per reactive closure: `SharedString` is an
 /// `Arc`, so the clones are cheap.
 fn detail_body(
+    nav: Nav,
     live: Live,
     id: SharedString,
     output: Resource<AgentDetail, String>,
@@ -451,22 +452,30 @@ fn detail_body(
         )
         .child(
             // The watched pane's frames, and what the watch sent first.
-            view().p_4().pb_2().flex_col().gap_2().child(
-                text(move || match feed(live, &id_feed) {
-                    Some(feed) => format!(
-                        "frames {} · seq {} · out of order {}",
-                        feed.seq.frames,
-                        feed.seq
-                            .last()
-                            .map(|seq| seq.to_string())
-                            .unwrap_or_else(|| "-".to_owned()),
-                        feed.seq.out_of_order
-                    ),
-                    None => "Not watching the pane yet.".to_owned(),
-                })
-                .text_size(px(12.0))
-                .text_color(rgb(theme::DIM)),
-            ),
+            view()
+                .p_4()
+                .pb_2()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    text(move || match feed(live, &id_feed) {
+                        Some(feed) => format!(
+                            "frames {} · seq {} · out of order {}",
+                            feed.seq.frames,
+                            feed.seq
+                                .last()
+                                .map(|seq| seq.to_string())
+                                .unwrap_or_else(|| "-".to_owned()),
+                            feed.seq.out_of_order
+                        ),
+                        None => "Not watching the pane yet.".to_owned(),
+                    })
+                    .text_size(px(12.0))
+                    .text_color(rgb(theme::DIM)),
+                )
+                .child(open_terminal_button(nav, id.to_string())),
         )
         .child(when(
             move || {
@@ -742,4 +751,19 @@ fn feed(live: Live, id: &str) -> Option<PaneFeed> {
             .map(|agent| agent.pane_id.clone())
     })?;
     live.panes.with(|panes| panes.get(&pane).cloned())
+}
+
+fn open_terminal_button(nav: Nav, pane: String) -> impl IntoElement {
+    view()
+        .px_3()
+        .py_1()
+        .rounded(px(6.0))
+        .bg(rgb(theme::TEAL))
+        .test_id("open-terminal")
+        .on_press(move || nav.push(crate::Route::Terminal(pane.clone())))
+        .child(
+            text("Terminal")
+                .text_size(px(12.0))
+                .text_color(rgb(theme::TEXT)),
+        )
 }

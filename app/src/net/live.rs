@@ -65,6 +65,8 @@ pub struct PaneFeed {
     pub scrollback: Option<String>,
     /// The last operation the bridge refused for this pane.
     pub refused: Option<String>,
+    /// Bounded decoded chunk buffer drained by `Route::Terminal`.
+    pub queue: crate::terminal::ChunkQueue,
 }
 
 /// The shared live state. Copy it freely; it is a handle to signals.
@@ -88,6 +90,21 @@ pub struct Live {
 enum Cmd {
     Watch { pane: String, cols: u16, rows: u16 },
     Unwatch(String),
+    Resync(String),
+}
+
+fn cmd_to_up(cmd: Cmd, watched: &mut BTreeMap<String, (u16, u16)>) -> Up {
+    match cmd {
+        Cmd::Watch { pane, cols, rows } => {
+            watched.insert(pane.clone(), (cols, rows));
+            Up::watch(pane, cols, rows)
+        }
+        Cmd::Unwatch(pane) => {
+            watched.remove(&pane);
+            Up::unwatch(pane)
+        }
+        Cmd::Resync(pane) => Up::resync(pane),
+    }
 }
 
 enum Event {
@@ -123,6 +140,31 @@ impl Live {
         self.panes.update(|panes| {
             panes.remove(pane);
         });
+    }
+
+    /// Ask the bridge to resend one full frame for `pane`.
+    pub fn resync(&self, pane: &str) {
+        trace(&format!("resync pane={pane}"));
+        command(Cmd::Resync(pane.to_owned()));
+    }
+
+    /// Drains decoded terminal chunks for `pane`, returning `(chunks, needs_resync, last_seq, frames)`.
+    pub fn drain_chunks(
+        &self,
+        pane: &str,
+    ) -> (Vec<crate::terminal::TerminalChunk>, bool, Option<u64>, u64) {
+        let mut out = (Vec::new(), false, None, 0);
+        self.panes.update(|panes| {
+            if let Some(feed) = panes.get_mut(pane) {
+                out = (
+                    feed.queue.drain(),
+                    feed.queue.take_resync(),
+                    feed.queue.last_seq(),
+                    feed.queue.frames(),
+                );
+            }
+        });
+        out
     }
 
     /// Runs `future` to its end under the app's root, not the caller's
@@ -413,10 +455,15 @@ pub fn apply(panes: &mut BTreeMap<String, PaneFeed>, down: Down) {
                 "frame pane={} seq={} full={} frames={}",
                 frame.pane, frame.seq, frame.full, feed.seq.frames
             ));
+            if let Err(err) = feed.queue.push_frame(&frame) {
+                trace(&format!("decode error pane={}: {err}", frame.pane));
+            }
             feed.last = Some(frame);
         }
         Down::Scrollback { pane, text, .. } => {
-            panes.entry(pane).or_default().scrollback = Some(text);
+            let feed = panes.entry(pane).or_default();
+            feed.queue.push_scrollback(&text);
+            feed.scrollback = Some(text);
         }
         Down::Refused { pane, op, .. } => {
             panes.entry(pane).or_default().refused = Some(op);
@@ -497,11 +544,8 @@ fn worker(bridge: Bridge, cmds: Receiver<Cmd>, events: Sender<Event>) {
 fn absorb(cmds: &Receiver<Cmd>, watched: &mut BTreeMap<String, (u16, u16)>) -> bool {
     loop {
         match cmds.try_recv() {
-            Ok(Cmd::Watch { pane, cols, rows }) => {
-                watched.insert(pane, (cols, rows));
-            }
-            Ok(Cmd::Unwatch(pane)) => {
-                watched.remove(&pane);
+            Ok(cmd) => {
+                let _ = cmd_to_up(cmd, watched);
             }
             Err(TryRecvError::Empty) => return true,
             Err(TryRecvError::Disconnected) => return false,
@@ -528,14 +572,7 @@ fn session(
     loop {
         loop {
             let up = match cmds.try_recv() {
-                Ok(Cmd::Watch { pane, cols, rows }) => {
-                    watched.insert(pane.clone(), (cols, rows));
-                    Up::watch(pane, cols, rows)
-                }
-                Ok(Cmd::Unwatch(pane)) => {
-                    watched.remove(&pane);
-                    Up::unwatch(pane)
-                }
+                Ok(cmd) => cmd_to_up(cmd, watched),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return End::Stop,
             };
