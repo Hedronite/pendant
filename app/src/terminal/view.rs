@@ -15,6 +15,7 @@ use crate::terminal::feed::{format_metrics_footer, ChunkKind, FrameMetrics, Metr
 use crate::terminal::palette::pendant_palette;
 use crate::theme;
 
+#[derive(Clone, Copy)]
 struct FeedSignals {
     metrics: Signal<MetricsSummary>,
     resyncs: Signal<u64>,
