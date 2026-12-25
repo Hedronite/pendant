@@ -46,24 +46,24 @@ fn drain_once(
         .panes
         .with(|panes| panes.get(pane_id).map(|p| p.seq.frames));
     let (chunks, needs_resync, seq_last, frames) = live.drain_chunks(pane_id);
-    maybe_resync(live, pane_id, needs_resync, sig.resyncs);
+    if needs_resync {
+        trigger_resync(live, pane_id, sig.resyncs);
+    }
     sig.frames.set(frames);
     sig.last_seq.set(seq_last);
-    maybe_apply_chunks(term_ref, stats_state, sig.metrics, chunks);
+    maybe_apply_chunks(term_ref, stats_state, sig.metrics, &chunks);
 }
 
-fn maybe_resync(live: Live, pane_id: &str, needs_resync: bool, resyncs: Signal<u64>) {
-    if needs_resync {
-        live.resync(pane_id);
-        resyncs.update(|n| *n = n.saturating_add(1));
-    }
+fn trigger_resync(live: Live, pane_id: &str, resyncs: Signal<u64>) {
+    live.resync(pane_id);
+    resyncs.update(|n| *n = n.saturating_add(1));
 }
 
 fn maybe_apply_chunks(
     term_ref: ComponentRef<Terminal>,
     stats_state: &Rc<RefCell<FrameMetrics>>,
     metrics: Signal<MetricsSummary>,
-    chunks: Vec<crate::terminal::TerminalChunk>,
+    chunks: &[crate::terminal::TerminalChunk],
 ) {
     if !chunks.is_empty() {
         apply_chunks(term_ref, stats_state, metrics, chunks);
@@ -87,7 +87,7 @@ fn apply_chunks(
     term_ref: ComponentRef<Terminal>,
     stats_state: &Rc<RefCell<FrameMetrics>>,
     metrics: Signal<MetricsSummary>,
-    chunks: Vec<crate::terminal::TerminalChunk>,
+    chunks: &[crate::terminal::TerminalChunk],
 ) {
     let Some(api) = term_ref.api::<TerminalApi>() else {
         return;

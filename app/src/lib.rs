@@ -217,6 +217,25 @@ fn route_for_link(url: &str) -> Option<Route> {
     terminal_link(url).map(Route::Terminal)
 }
 
+fn handle_link(routes: Signal<Vec<Route>>, url: &str) {
+    match route_for_link(url) {
+        Some(route) => {
+            net::live::trace(&format!("link: {}", route.key()));
+            Nav { routes }.push(route);
+        }
+        None => net::live::trace("link: ignored"),
+    }
+}
+
+fn spawn_link_listener(routes: Signal<Vec<Route>>) {
+    spawn(async move {
+        loop {
+            let url = next_url_scheme_open().await;
+            handle_link(routes, &url);
+        }
+    });
+}
+
 /// The root component.
 #[component]
 pub fn App() -> impl IntoElement {
@@ -227,18 +246,7 @@ pub fn App() -> impl IntoElement {
     let routes = signal(start_routes(start.as_deref()));
     // Links that open the app: `pendant://pair?code=<payload>` opens the
     // pairing page with the payload. Other links are ignored.
-    spawn(async move {
-        loop {
-            let url = next_url_scheme_open().await;
-            match route_for_link(&url) {
-                Some(route) => {
-                    net::live::trace(&format!("link: {}", route.key()));
-                    Nav { routes }.push(route);
-                }
-                None => net::live::trace("link: ignored"),
-            }
-        }
-    });
+    spawn_link_listener(routes);
     let nav = Nav { routes };
     nav_stack().flex_1().child(each(
         move || routes.get(),
