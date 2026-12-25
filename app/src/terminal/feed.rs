@@ -426,9 +426,6 @@ mod tests {
         };
         let bad_err = decode_frame(&bad).err();
         assert!(matches!(bad_err, Some(DecodeError::InvalidBase64(_))));
-        assert_eq!(MAX_FRAME_BYTES, 1_048_576);
-        assert_eq!(MAX_BASE64_BYTES, 1_398_104);
-        assert_eq!(MAX_QUEUED_BYTES, 4_194_304);
         assert!(bad_err
             .map(|e| e.to_string().starts_with("invalid base64 terminal frame: "))
             .unwrap_or(false));
@@ -574,5 +571,12 @@ mod tests {
         );
         assert_eq!(q_bytes.gap_resyncs(), 0);
         assert_eq!(q_bytes.last_seq(), Some(3));
+    }
+
+    #[test]
+    fn constants_match_documented_caps() {
+        assert_eq!(MAX_FRAME_BYTES, 1_048_576);
+        assert_eq!(MAX_BASE64_BYTES, 1_398_104);
+        assert_eq!(MAX_QUEUED_BYTES, 4_194_304);
     }
 }
