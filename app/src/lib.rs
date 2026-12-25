@@ -115,10 +115,6 @@ pub fn bridge() -> Result<net::Bridge, net::ConfigError> {
 /// The variable naming a page to open over the list at launch.
 pub const START_VAR: &str = "PENDANT_START";
 
-/// The stack at launch: the agent list, plus the page `start` names
-/// (`inbox` or `agent:<id>`), read from [`START_VAR`] at run time. A
-/// simulator launch passes it as `SIMCTL_CHILD_PENDANT_START`, so a check
-/// can open a page without taps. Anything else opens the list alone.
 fn parse_start_route(raw: &str) -> Option<Route> {
     match raw.trim() {
         "inbox" => Some(Route::Inbox),
@@ -138,6 +134,10 @@ fn parse_start_route(raw: &str) -> Option<Route> {
     }
 }
 
+/// The stack at launch: the agent list, plus the page `start` names
+/// (`inbox` or `agent:<id>`), read from [`START_VAR`] at run time. A
+/// simulator launch passes it as `SIMCTL_CHILD_PENDANT_START`, so a check
+/// can open a page without taps. Anything else opens the list alone.
 pub fn start_routes(start: Option<&str>) -> Vec<Route> {
     let mut routes = vec![Route::Agents];
     if let Some(route) = start.and_then(parse_start_route) {
@@ -217,18 +217,6 @@ fn route_for_link(url: &str) -> Option<Route> {
     terminal_link(url).map(Route::Terminal)
 }
 
-fn build_page(nav: Nav, route: Route) -> NavPage {
-    match route {
-        Route::Agents => agents::list(nav),
-        Route::Agent(id) => agents::detail(nav, id),
-        Route::Inbox => agents::inbox(nav),
-        Route::Pair(payload) => agents::pairing(nav, payload),
-        Route::D1 => d1::d1(nav),
-        Route::Terminal(pane) => terminal::terminal_view(&pane),
-        Route::TerminalBench => terminal::terminal_bench(),
-    }
-}
-
 /// The root component.
 #[component]
 pub fn App() -> impl IntoElement {
@@ -256,7 +244,15 @@ pub fn App() -> impl IntoElement {
         move || routes.get(),
         |route: &Route| route.key(),
         move |route, index| {
-            let page = build_page(nav, route.get_untracked());
+            let page = match route.get_untracked() {
+                Route::Agents => agents::list(nav),
+                Route::Agent(id) => agents::detail(nav, id),
+                Route::Inbox => agents::inbox(nav),
+                Route::Pair(payload) => agents::pairing(nav, payload),
+                Route::D1 => d1::d1(nav),
+                Route::Terminal(pane) => terminal::terminal_view(&pane),
+                Route::TerminalBench => terminal::terminal_bench(),
+            };
             // The user went back natively (swipe, Android back): drop the
             // page and any above it.
             page.on_dismiss(move || {

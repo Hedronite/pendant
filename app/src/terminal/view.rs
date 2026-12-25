@@ -31,20 +31,56 @@ fn wire_live_drain(
 ) {
     let stats_state = Rc::new(RefCell::new(FrameMetrics::new()));
     effect(move || {
-        let _tick = live
-            .panes
-            .with(|panes| panes.get(&pane_id).map(|p| p.seq.frames));
-        let (chunks, needs_resync, seq_last, frames) = live.drain_chunks(&pane_id);
-        if needs_resync {
-            live.resync(&pane_id);
-            sig.resyncs.update(|n| *n = n.saturating_add(1));
-        }
-        sig.frames.set(frames);
-        sig.last_seq.set(seq_last);
-        if !chunks.is_empty() {
-            apply_chunks(term_ref, &stats_state, sig.metrics, chunks);
-        }
+        drain_once(live, &pane_id, term_ref, &stats_state, sig);
     });
+}
+
+fn drain_once(
+    live: Live,
+    pane_id: &str,
+    term_ref: ComponentRef<Terminal>,
+    stats_state: &Rc<RefCell<FrameMetrics>>,
+    sig: FeedSignals,
+) {
+    let _tick = live
+        .panes
+        .with(|panes| panes.get(pane_id).map(|p| p.seq.frames));
+    let (chunks, needs_resync, seq_last, frames) = live.drain_chunks(pane_id);
+    maybe_resync(live, pane_id, needs_resync, sig.resyncs);
+    sig.frames.set(frames);
+    sig.last_seq.set(seq_last);
+    maybe_apply_chunks(term_ref, stats_state, sig.metrics, chunks);
+}
+
+fn maybe_resync(live: Live, pane_id: &str, needs_resync: bool, resyncs: Signal<u64>) {
+    if needs_resync {
+        live.resync(pane_id);
+        resyncs.update(|n| *n = n.saturating_add(1));
+    }
+}
+
+fn maybe_apply_chunks(
+    term_ref: ComponentRef<Terminal>,
+    stats_state: &Rc<RefCell<FrameMetrics>>,
+    metrics: Signal<MetricsSummary>,
+    chunks: Vec<crate::terminal::TerminalChunk>,
+) {
+    if !chunks.is_empty() {
+        apply_chunks(term_ref, stats_state, metrics, chunks);
+    }
+}
+
+fn write_one_chunk(
+    api: &TerminalApi,
+    tracker: &mut FrameMetrics,
+    chunk: &crate::terminal::TerminalChunk,
+) {
+    let start = Instant::now();
+    if chunk.kind == ChunkKind::Reset {
+        api.reset();
+    }
+    api.write_bytes(&chunk.bytes);
+    tracker.record(chunk.bytes.len(), elapsed_us(start));
 }
 
 fn apply_chunks(
@@ -57,14 +93,9 @@ fn apply_chunks(
         return;
     };
     let mut tracker = stats_state.borrow_mut();
-    for chunk in chunks {
-        let start = Instant::now();
-        if chunk.kind == ChunkKind::Reset {
-            api.reset();
-        }
-        api.write_bytes(&chunk.bytes);
-        tracker.record(chunk.bytes.len(), elapsed_us(start));
-    }
+    chunks
+        .iter()
+        .for_each(|chunk| write_one_chunk(&api, &mut tracker, chunk));
     metrics.set(tracker.summary());
 }
 
@@ -116,18 +147,24 @@ fn run_bench_replay(
         let first_ms = mount_start.elapsed().as_millis();
         crate::net::live::trace(&format!("term-bench: first-frame-ms={first_ms}"));
         if let Some(api) = term_ref.api::<TerminalApi>() {
-            api.reset();
-            for chunk in &frames {
-                let start = Instant::now();
-                api.write_bytes(chunk);
-                tracker.record(chunk.len(), elapsed_us(start));
-            }
+            replay_into_api(&api, &frames, &mut tracker);
+        } else {
+            crate::net::live::trace("term-bench: api-missing");
         }
         let summary = tracker.summary();
         crate::net::live::trace(&format_bench_line("ios-sim", &summary));
         metrics.set(summary);
         done.set(true);
     });
+}
+
+fn replay_into_api(api: &TerminalApi, frames: &[Vec<u8>], tracker: &mut FrameMetrics) {
+    api.reset();
+    for chunk in frames {
+        let start = Instant::now();
+        api.write_bytes(chunk);
+        tracker.record(chunk.len(), elapsed_us(start));
+    }
 }
 
 fn bench_footer(metrics: Signal<MetricsSummary>, done: Signal<bool>) -> impl IntoElement {

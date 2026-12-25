@@ -424,27 +424,27 @@ mod tests {
             bytes: "!!!not-base64!!!".to_owned(),
             ..mk_frame(1, ChunkKind::Delta, b"")
         };
-        let Err(err) = decode_frame(&bad) else {
-            panic!("bad base64 must fail");
-        };
-        assert!(matches!(err, DecodeError::InvalidBase64(_)));
-        assert!(err.to_string().contains("invalid base64"));
+        let bad_err = decode_frame(&bad).err();
+        assert!(matches!(bad_err, Some(DecodeError::InvalidBase64(_))));
+        assert!(bad_err
+            .map(|e| e.to_string().contains("invalid base64"))
+            .unwrap_or(false));
 
         let huge_encoded = ws::Frame {
             bytes: "A".repeat(MAX_BASE64_BYTES + 4),
             ..mk_frame(1, ChunkKind::Delta, b"")
         };
-        let Err(err) = decode_frame(&huge_encoded) else {
-            panic!("oversize encoded must fail");
-        };
+        let huge_err = decode_frame(&huge_encoded).err();
         assert_eq!(
-            err,
-            DecodeError::TooLarge {
+            huge_err.as_ref(),
+            Some(&DecodeError::TooLarge {
                 len: MAX_BASE64_BYTES + 4,
                 max: MAX_BASE64_BYTES
-            }
+            })
         );
-        assert!(err.to_string().contains("exceeds cap"));
+        assert!(huge_err
+            .map(|e| e.to_string().contains("exceeds cap"))
+            .unwrap_or(false));
 
         let exact_raw_over = mk_frame(1, ChunkKind::Delta, &vec![b'x'; MAX_FRAME_BYTES + 1]);
         assert!(matches!(

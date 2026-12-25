@@ -442,7 +442,6 @@ fn drain(events: &Receiver<Event>, live: Live) {
     }
 }
 
-/// Folds one message into the panes' state.
 fn record_frame(feed: &mut PaneFeed, frame: Frame) {
     feed.seq.observe(frame.seq);
     if frame.full {
@@ -458,6 +457,7 @@ fn record_frame(feed: &mut PaneFeed, frame: Frame) {
     feed.last = Some(frame);
 }
 
+/// Folds one message into the panes' state.
 pub fn apply(panes: &mut BTreeMap<String, PaneFeed>, down: Down) {
     match down {
         Down::Frame(frame) => {
