@@ -218,12 +218,11 @@ fn route_for_link(url: &str) -> Option<Route> {
 }
 
 fn handle_link(routes: Signal<Vec<Route>>, url: &str) {
-    match route_for_link(url) {
-        Some(route) => {
-            net::live::trace(&format!("link: {}", route.key()));
-            Nav { routes }.push(route);
-        }
-        None => net::live::trace("link: ignored"),
+    if let Some(route) = route_for_link(url) {
+        net::live::trace(&format!("link: {}", route.key()));
+        Nav { routes }.push(route);
+    } else {
+        net::live::trace("link: ignored");
     }
 }
 
