@@ -47,26 +47,27 @@ mod tests {
     #[test]
     fn palette_uses_pendant_brand_colors_and_sixteen_ansi_entries() {
         let palette = pendant_palette();
-        assert_eq!(palette.background, Some(rgb_hsla(theme::GRAPHITE)));
-        assert_eq!(palette.foreground, Some(rgb_hsla(theme::TEXT)));
+        assert_eq!(palette.background, Some(Hsla::from(rgb(theme::GRAPHITE))));
+        assert_eq!(palette.foreground, Some(Hsla::from(rgb(theme::TEXT))));
+        assert_ne!(palette.background, palette.foreground);
         assert!(palette.ansi.is_some());
         let ansi = palette.ansi.as_ref().map(|a| a.0.as_slice());
         assert_eq!(ansi.map(<[_]>::len), Some(16));
         assert_eq!(
             ansi.and_then(|a| a.first().copied()),
-            Some(rgb_hsla(theme::GRAPHITE))
+            Some(Hsla::from(rgb(theme::GRAPHITE)))
         );
         assert_eq!(
             ansi.and_then(|a| a.get(3).copied()),
-            Some(rgb_hsla(theme::GOLD))
+            Some(Hsla::from(rgb(theme::GOLD)))
         );
         assert_eq!(
             ansi.and_then(|a| a.get(7).copied()),
-            Some(rgb_hsla(theme::TEXT))
+            Some(Hsla::from(rgb(theme::TEXT)))
         );
         assert_eq!(
             ansi.and_then(|a| a.get(15).copied()),
-            Some(rgb_hsla(0xFFFFFF))
+            Some(Hsla::from(rgb(0xFFFFFF)))
         );
     }
 }

@@ -507,9 +507,15 @@ mod tests {
         assert_eq!(q.queued_bytes(), 0);
         assert!(q.total_bytes() >= 4);
 
-        // Single chunk exceeding max_bytes is dropped and flags resync.
+        // Single chunk exactly at max_bytes is kept; exceeding it drops and flags resync.
         assert_eq!(
-            q.push_frame(&mk_frame(7, ChunkKind::Delta, b"0123456789abcdef")),
+            q.push_frame(&mk_frame(7, ChunkKind::Delta, b"0123456789")),
+            Ok(())
+        );
+        assert_eq!(q.len(), 1);
+        assert!(!q.take_resync());
+        assert_eq!(
+            q.push_frame(&mk_frame(8, ChunkKind::Delta, b"0123456789abcdef")),
             Ok(())
         );
         assert!(q.is_empty());
@@ -520,6 +526,7 @@ mod tests {
     #[test]
     fn metrics_compute_percentiles_throughput_and_footer() {
         let mut m = FrameMetrics::with_capacity(4);
+        assert_eq!(m.max_samples, 4);
         assert_eq!(m.summary(), MetricsSummary::default());
 
         m.record(1024 * 1024, 0);
