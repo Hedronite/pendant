@@ -204,8 +204,6 @@ pub fn terminal_link(url: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The root component.
-#[component]
 fn route_for_link(url: &str) -> Option<Route> {
     if let Some(payload) = pair_link(url) {
         return Some(Route::Pair(Some(payload)));
@@ -231,6 +229,8 @@ fn build_page(nav: Nav, route: Route) -> NavPage {
     }
 }
 
+/// The root component.
+#[component]
 pub fn App() -> impl IntoElement {
     // The live link: snapshot and inbox polling, and the WebSocket worker.
     // Screens read it with `net::live::live()`.
