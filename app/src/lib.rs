@@ -3,9 +3,8 @@
 //! - [`App`] is the root `nsh.json` names. It holds the navigation stack.
 //! - [`net`] talks to the bridge (nsh `fetch`, and the WebSocket envelope).
 //! - [`agents`] holds the screens, and [`theme`] the colours.
-//! - On the host only, the notes store (and its Lapis link) stays the
-//!   library it was, so `pendant_app::{Config, Store}` and its tests are
-//!   unchanged. The phone builds have no Lapis link until D1.
+//! - The notes store and its Lapis link are built on host, iOS, and Android,
+//!   re-exporting `pendant_app::{Config, Store, keystore}`.
 
 pub mod agents;
 pub mod net;
@@ -18,16 +17,13 @@ mod d1;
 #[path = "platform/folders.rs"]
 pub mod folders;
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-#[path = "notes/store.rs"]
-mod store;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-pub use store::*;
-
-// On the phones the store is not built, so the device key mounts here.
-#[cfg(any(target_os = "ios", target_os = "android"))]
+/// Device signing key backed by the platform keystore.
 #[path = "platform/keystore.rs"]
 pub mod keystore;
+
+#[path = "notes/store.rs"]
+mod store;
+pub use store::*;
 
 use nsh_base::nav_stack;
 use nsh_core::prelude::*;

@@ -28,13 +28,10 @@ webpki-roots = "0.26"
 log = "0.4"
 # Device keys and signatures go over the wire as base64 (the bridge decodes STANDARD).
 base64 = "0.22"
-
-# The notes store is host-only until D1: the phone app has no Lapis link
-# (SPEC-shell). CI still builds and tests it on the host.
-[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
 # Pinned to the Lapis v0.8.2 release merge (rusqlite 0.42, libsqlite3-sys 0.40;
-# clears RUSTSEC-2026-0459). It still carries GOAL-mobile G0-G3. lapis-notes is
-# publish = false, so both stay git deps at this exact rev, never a version.
+# clears RUSTSEC-2026-0459). Enabled unconditionally across host, iOS, and
+# Android (Pack 4b G1). lapis-notes is publish = false, so both stay git deps
+# at this exact rev, never a version.
 lapis-lattice = { git = "https://github.com/Hedronite/lapis-lattice", rev = "26d773924d19bc975fc48f6f5a086882476202fc" }
 lapis-notes = { git = "https://github.com/Hedronite/lapis-lattice", rev = "26d773924d19bc975fc48f6f5a086882476202fc" }
 
