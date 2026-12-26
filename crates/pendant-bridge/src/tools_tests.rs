@@ -176,7 +176,10 @@ mod suite {
             parse_vigil_summary(r#"{"overall":"RED"}"#).map(|s| s.health),
             Ok(ToolHealth::Red)
         );
+    }
 
+    #[test]
+    fn phantom_parser_handles_fresh_stale_and_errors() {
         let fresh = r#"{"ok":true,"data":{"repos":[{"key":"r1","name":"p","stale":false,"files":10,"symbols":100}]}}"#;
         let p = parse_phantom_repos(fresh).unwrap_or_else(PhantomStatus::unavailable);
         assert_eq!(
@@ -219,7 +222,41 @@ mod suite {
             ToolHealth::Yellow
         );
         assert!(!parse_geode_status(None, None, None).available);
+        assert_eq!(
+            parse_geode_status(
+                Some(r#"{"intact":true}"#),
+                Some(r#"{"state":"locked","unlocked":true}"#),
+                None
+            )
+            .custody_state,
+            "locked"
+        );
+        assert_eq!(
+            parse_geode_status(
+                Some(r#"{"intact":true}"#),
+                Some(r#"{"state":"locked","unlocked":true}"#),
+                None
+            )
+            .health,
+            ToolHealth::Yellow
+        );
+        assert_eq!(
+            parse_geode_status(
+                Some(r#"{"intact":true}"#),
+                Some(r#"{"state":"offline","unlocked":true}"#),
+                None
+            )
+            .custody_state,
+            "offline"
+        );
+        assert_eq!(
+            parse_geode_status(None, Some(r#"{"state":"unlocked"}"#), None).health,
+            ToolHealth::Yellow
+        );
+    }
 
+    #[test]
+    fn facet_parser_strips_secrets_and_cwd() {
         let f = parse_facet_status(
             Some(
                 r#"{"sessions":[{"id":"s1","actor":"halo","endedAt":null,"startedAt":123,"meta":{"cwd":"/Users/x"}}]}"#,
@@ -259,9 +296,11 @@ mod suite {
         let (vbin, vargv) = resolve_vigil_cmd();
         assert_eq!(vbin, "nu");
         assert!(vargv.len() >= 3);
-        assert!(vargv
-            .first()
-            .is_some_and(|p| p.ends_with(".agents/skills/vigil/vigil.nu")));
+        let want = format!(
+            "{}/.agents/skills/vigil/vigil.nu",
+            std::env::var("HOME").unwrap_or_default()
+        );
+        assert_eq!(vargv.first().map(String::as_str), Some(want.as_str()));
         std::env::set_var("PENDANT_VIGIL_SCRIPT", "/tmp/custom-vigil.nu");
         assert_eq!(
             resolve_vigil_cmd().1.first().map(String::as_str),
@@ -324,6 +363,12 @@ mod suite {
                 && !body.contains("TOP_SECRET")
         );
         let val: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+        assert!(
+            val.pointer("/generated_at_ms")
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+                > 1_700_000_000_000
+        );
         assert_eq!(
             val.pointer("/vigil/health").and_then(Value::as_str),
             Some("yellow")
