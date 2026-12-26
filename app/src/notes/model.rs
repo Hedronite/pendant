@@ -231,14 +231,19 @@ pub fn format_date_ymd(year: i32, month: u32, day: u32) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
+/// Formats Unix epoch seconds as UTC `YYYY-MM-DD`.
+pub fn epoch_secs_to_ymd(secs: u64) -> String {
+    let days = i64::try_from(secs / 86_400).unwrap_or(0);
+    let (y, m, d) = days_to_ymd(days);
+    format_date_ymd(y, m, d)
+}
+
 /// Returns today's UTC date formatted as `YYYY-MM-DD`.
 pub fn today_ymd() -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let days = i64::try_from(secs / 86_400).unwrap_or(0);
-    let (y, m, d) = days_to_ymd(days);
-    format_date_ymd(y, m, d)
+    epoch_secs_to_ymd(secs)
 }
 
 /// Formats the compact vault status line shown on Notes Home.
@@ -367,6 +372,8 @@ mod tests {
         let cut = preview_body_with_cap(multi, 3);
         assert_eq!(cut.text, "é");
         assert!(cut.truncated);
+        assert!(!preview_body(&"a".repeat(131_072)).truncated);
+        assert!(preview_body(&"a".repeat(131_073)).truncated);
     }
 
     #[test]
@@ -423,9 +430,19 @@ mod tests {
     fn date_status_and_capture_form_helpers() {
         assert_eq!(days_to_ymd(0), (1970, 1, 1));
         assert_eq!(days_to_ymd(10_957), (2000, 1, 1));
+        assert_eq!(days_to_ymd(30), (1970, 1, 31));
+        assert_eq!(days_to_ymd(-25_508), (1900, 3, 1));
+        assert_eq!(days_to_ymd(11_016), (2000, 2, 29));
+        assert_eq!(days_to_ymd(11_017), (2000, 3, 1));
+        assert_eq!(days_to_ymd(47_541), (2100, 3, 1));
+        assert_eq!(days_to_ymd(157_113), (2400, 2, 29));
+        assert_eq!(days_to_ymd(-135_080), (1600, 3, 1));
+        assert_eq!(days_to_ymd(-98_556), (1700, 3, 1));
+        assert_eq!(days_to_ymd(-62_032), (1800, 3, 1));
         assert_eq!(days_to_ymd(20_812), (2026, 12, 25));
         assert_eq!(days_to_ymd(-1), (1969, 12, 31));
         assert_eq!(format_date_ymd(2026, 1, 5), "2026-01-05");
+        assert_eq!(epoch_secs_to_ymd(86_400 * 20_812 + 42), "2026-12-25");
         assert_eq!(today_ymd().len(), 10);
 
         assert_eq!(format_vault_status(1, VaultMode::Synced), "1 note · synced");
@@ -454,5 +471,7 @@ mod tests {
             Some(("inbox".into(), "2026-12-25-seed.md".into()))
         );
         assert_eq!(split_capture_rel("root.md"), None);
+        assert_eq!(split_capture_rel("/root.md"), None);
+        assert_eq!(split_capture_rel("inbox/"), None);
     }
 }

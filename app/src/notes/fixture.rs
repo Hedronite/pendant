@@ -116,6 +116,10 @@ pub fn seed_fixture_vault(vault_dir: &Path) -> Result<usize, String> {
     Ok(written)
 }
 
+fn duplicate_refusal_ok<T, E>(dup_res: &Result<T, E>, before: &[u8], after: &[u8]) -> bool {
+    dup_res.is_err() && before == after
+}
+
 fn verify_duplicate_capture(store: &Store, vault_dir: &Path) -> Result<(String, bool), String> {
     let created = today_ymd();
     let probe_title = "Fixture Probe";
@@ -128,7 +132,7 @@ fn verify_duplicate_capture(store: &Store, vault_dir: &Path) -> Result<(String, 
     let dup_res = store.capture(probe_title, Some("Overwrite attempt.\n"), &created);
     let after_bytes =
         fs::read(&note_file).map_err(|e| format!("fixture verify failed ({:?})", e.kind()))?;
-    let refused = dup_res.is_err() && first_bytes == after_bytes;
+    let refused = duplicate_refusal_ok(&dup_res, &first_bytes, &after_bytes);
     Ok((first.note.path, refused))
 }
 
@@ -220,11 +224,24 @@ mod tests {
                 assert!(check.links >= 2);
                 assert!(check.backlinks >= 2);
                 assert!(check.duplicate_refused);
+                assert!(check.captured_path.starts_with("inbox/"));
+                assert!(vault.join(&check.captured_path).exists());
                 assert!(check.index_outside_vault);
                 assert!(format_fixture_log(&check).starts_with("notes-ui: fixture docs=28 "));
             }
             drop(store);
         }
         fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn duplicate_refusal_requires_both_error_and_unchanged_bytes() {
+        assert!(duplicate_refusal_ok::<(), &str>(&Err("exists"), b"a", b"a"));
+        assert!(!duplicate_refusal_ok::<(), &str>(&Ok(()), b"a", b"a"));
+        assert!(!duplicate_refusal_ok::<(), &str>(
+            &Err("exists"),
+            b"a",
+            b"b"
+        ));
     }
 }

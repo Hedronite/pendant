@@ -245,8 +245,7 @@ pub fn capture_status_label(status: &CaptureStatus) -> String {
 
 /// Whether a capture error string indicates an already-existing note.
 pub fn is_duplicate_error(msg: &str) -> bool {
-    let lower = msg.to_lowercase();
-    lower.contains("already exists") || lower.contains("exists")
+    msg.to_ascii_lowercase().contains("exists")
 }
 
 fn capture_error_msg(inner: &lapis_notes::Error) -> String {
