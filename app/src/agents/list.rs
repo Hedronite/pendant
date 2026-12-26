@@ -31,6 +31,14 @@ fn header_actions(nav: Nav) -> impl IntoElement {
                 .on_press(move || nav.push(Route::Notes))
                 .role(AccessibilityRole::Button),
         )
+        .child(
+            text("Tools")
+                .test_id("open-tools")
+                .text_size(px(15.0))
+                .text_color(rgb(theme::TEAL))
+                .on_press(move || nav.push(Route::Tools))
+                .role(AccessibilityRole::Button),
+        )
         .child(open_inbox(nav))
 }
 

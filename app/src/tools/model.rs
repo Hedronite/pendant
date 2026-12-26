@@ -327,6 +327,40 @@ fn fixture_phantom() -> PhantomStatus {
     }
 }
 
+/// Foreground text colour paired with [`health_color`].
+pub fn health_text_color(health: ToolHealth) -> u32 {
+    if health == ToolHealth::Yellow {
+        theme::GRAPHITE
+    } else {
+        theme::TEXT
+    }
+}
+
+/// Single-line label for one Vigil host row.
+pub fn format_vigil_host(host: &VigilHost) -> String {
+    format!("{} · {} · {}", host.id, host.severity, host.source)
+}
+
+/// Single-line label for one Vigil authority verdict row.
+pub fn format_vigil_verdict(verdict: &VigilVerdict) -> String {
+    format!(
+        "{} · {} · {}",
+        verdict.source, verdict.state, verdict.severity
+    )
+}
+
+/// Single-line label for one Vigil alert row.
+pub fn format_vigil_alert(alert: &VigilAlert) -> String {
+    let host = alert.host.as_deref().unwrap_or("—");
+    format!("{} · {} · {host}", alert.severity, alert.name)
+}
+
+/// Single-line metadata label for one Facet session row.
+pub fn format_facet_session(session: &FacetSession) -> String {
+    let state = if session.open { "open" } else { "closed" };
+    format!("{} · {state}", session.actor)
+}
+
 /// Emits the structured `tools-ui: fixture ...` log line for G4a smoke verification.
 pub fn format_tools_fixture_log(summary: &ToolsSummary) -> String {
     let overall = summary.vigil.overall.as_deref().unwrap_or("UNKNOWN");
@@ -470,5 +504,57 @@ mod tests {
         assert_eq!(facet_headline(&fx.facet), "Unavailable");
         fx.phantom.available = false;
         assert_eq!(phantom_headline(&fx.phantom), "Unavailable");
+    }
+
+    #[test]
+    fn badge_text_colors_and_vigil_row_formatters() {
+        let fx = fixture_tools_summary();
+        assert_eq!(health_text_color(ToolHealth::Yellow), theme::GRAPHITE);
+        assert_eq!(health_text_color(ToolHealth::Green), theme::TEXT);
+        assert_eq!(
+            fx.vigil.hosts.first().map(format_vigil_host).as_deref(),
+            Some("node-alpha · GREEN · simplex")
+        );
+        assert_eq!(
+            fx.vigil
+                .verdicts
+                .first()
+                .map(format_vigil_verdict)
+                .as_deref(),
+            Some("simplex · ok · GREEN")
+        );
+        assert_eq!(
+            fx.vigil.alerts.first().map(format_vigil_alert).as_deref(),
+            Some("YELLOW · SampleDiskNotice · node-gamma")
+        );
+    }
+
+    #[test]
+    fn alert_fallback_and_facet_session_formatters() {
+        let fx = fixture_tools_summary();
+        let no_host = VigilAlert {
+            severity: "RED".into(),
+            name: "Down".into(),
+            target: None,
+            host: None,
+            since: None,
+        };
+        assert_eq!(format_vigil_alert(&no_host), "RED · Down · —");
+        assert_eq!(
+            fx.facet
+                .recent_sessions
+                .first()
+                .map(format_facet_session)
+                .as_deref(),
+            Some("agent-a · open")
+        );
+        assert_eq!(
+            fx.facet
+                .recent_sessions
+                .get(1)
+                .map(format_facet_session)
+                .as_deref(),
+            Some("agent-b · closed")
+        );
     }
 }
