@@ -111,6 +111,20 @@ The phone app includes a native `nsh_base::Terminal` view backed by `herdr termi
 - **Takeover-off & disconnect safety:** If another client controls the pane, `herdr` refuses with `already_attached` and the UI surfaces a clear refusal banner while staying read-only. Dropping the WebSocket releases the active input grant and resets control to **Read-Only** (never silently re-attaches).
 - **Routes & smoke hooks:** `pendant://terminal/<pane>` opens a live pane terminal; `pendant://terminal-bench` (`PENDANT_START=terminal-bench`) runs an offline 1,200-frame ANSI flood benchmark; `pendant://terminal-echo` (`PENDANT_START=terminal-echo`) runs a deterministic 20-sample smart-quotes/IME echo smoke check.
 
+## Tools Tab (Read-Only)
+
+The phone app includes a strictly **read-only** **Tools** tab backed by loopback bridge `GET /v1/tools/*` endpoints for inspecting local tooling status without exposing secrets, request bodies, or host paths:
+
+- **Endpoints (GET-only, `POST` returns `405`):**
+  - `GET /v1/tools/summary` — concurrent summary across all four tools (`3s` per-tool timeout, `256 KiB` stdout cap, isolated degradation so one hung or missing tool never blocks the rest).
+  - `GET /v1/tools/vigil` — fleet colour, host states, authority verdicts, and active alerts via `vigil.nu summary --json` (never reads token files).
+  - `GET /v1/tools/geode` — **metadata-only** (`audit`, `custody`, `keyring` counts and intactness; `metadata_only: true`, zero secret values).
+  - `GET /v1/tools/facet` — **metadata-only** (`sessions`, `history`, `pins`; zero bodies, headers, or `cwd` paths).
+  - `GET /v1/tools/phantom` — indexed repository counts and freshness via `phantom repos --json`.
+- **Host path scrubbing:** All responses drop or scrub absolute host paths (for example `/Users/`, `/home/`, `/var/`, `/private/`, `/tmp/`, `~/`) before returning JSON.
+- **No shell interpolation:** Tool commands invoke fixed argv arrays with no `sh -c`. Override binaries explicitly with `PENDANT_VIGIL_BIN` / `PENDANT_VIGIL_SCRIPT`, `PENDANT_GEODE_BIN`, `PENDANT_FACET_BIN`, and `PENDANT_PHANTOM_BIN`.
+- **Routes & smoke hook:** Tap **Tools** in the Agents header, open `pendant://tools`, or launch the deterministic offline fixture with `pendant://tools-fixture` / `PENDANT_START=tools-fixture`.
+
 ## Security
 
 - **Loopback only.** The bridge binds 127.0.0.1/::1 and refuses any other `PENDANT_BIND`. Do not port-forward it or front it with anything public.
