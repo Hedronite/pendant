@@ -2,6 +2,7 @@
 
 mod bind;
 mod config;
+mod control;
 mod error;
 mod pairing;
 mod routes;
