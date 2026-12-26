@@ -166,6 +166,10 @@ mod suite {
             v.alerts.first().and_then(|a| a.target.as_deref()),
             Some("[redacted-path]")
         );
+    }
+
+    #[test]
+    fn vigil_parser_maps_green_red_and_rejects_bad_input() {
         assert!(parse_vigil_summary(r#"{"overall":"BLUE"}"#).is_err());
         assert!(parse_vigil_summary("not-json").is_err());
         assert_eq!(
@@ -222,6 +226,10 @@ mod suite {
             ToolHealth::Yellow
         );
         assert!(!parse_geode_status(None, None, None).available);
+    }
+
+    #[test]
+    fn geode_parser_handles_locked_and_offline_override() {
         assert_eq!(
             parse_geode_status(
                 Some(r#"{"intact":true}"#),
@@ -346,6 +354,25 @@ mod suite {
         clear_env();
     }
 
+    fn assert_summary_json(body: &str) {
+        assert!(!body.contains("/Users/") && !body.contains("/var/run/"));
+        assert!(!body.contains("TOP_SECRET"));
+        let val: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+        let ts = val.pointer("/generated_at_ms").and_then(Value::as_u64);
+        assert!(ts.unwrap_or(0) > 1_700_000_000_000);
+        assert_eq!(val.pointer("/vigil/health"), Some(&Value::from("yellow")));
+        assert_eq!(
+            val.pointer("/geode/metadata_only"),
+            Some(&Value::from(true))
+        );
+        assert_eq!(val.pointer("/geode/keyring_count"), Some(&Value::from(1)));
+        assert_eq!(val.pointer("/facet/pin_count"), Some(&Value::from(2)));
+        assert_eq!(
+            val.pointer("/phantom/total_symbols"),
+            Some(&Value::from(88))
+        );
+    }
+
     #[tokio::test]
     async fn tools_summary_scrubs_and_returns_all_four() {
         let _guard = env_lock().lock().await;
@@ -357,39 +384,7 @@ mod suite {
         let host = format!("127.0.0.1:{port}");
         let (code, body) = http_req(port, "GET", "/v1/tools/summary", &host).await;
         assert_eq!(code, 200);
-        assert!(
-            !body.contains("/Users/")
-                && !body.contains("/var/run/")
-                && !body.contains("TOP_SECRET")
-        );
-        let val: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
-        assert!(
-            val.pointer("/generated_at_ms")
-                .and_then(Value::as_u64)
-                .unwrap_or(0)
-                > 1_700_000_000_000
-        );
-        assert_eq!(
-            val.pointer("/vigil/health").and_then(Value::as_str),
-            Some("yellow")
-        );
-        assert_eq!(
-            val.pointer("/geode/metadata_only").and_then(Value::as_bool),
-            Some(true)
-        );
-        assert_eq!(
-            val.pointer("/geode/keyring_count").and_then(Value::as_u64),
-            Some(1)
-        );
-        assert_eq!(
-            val.pointer("/facet/pin_count").and_then(Value::as_u64),
-            Some(2)
-        );
-        assert_eq!(
-            val.pointer("/phantom/total_symbols")
-                .and_then(Value::as_u64),
-            Some(88)
-        );
+        assert_summary_json(&body);
         clear_env();
     }
 
