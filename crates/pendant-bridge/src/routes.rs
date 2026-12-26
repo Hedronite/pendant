@@ -38,6 +38,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/events", get(events_inbox))
         .route("/v1/events/stream", get(events_sse))
         .route("/v1/ws", get(ws_upgrade))
+        .merge(crate::tools_exec::router())
         .fallback(static_files::static_handler)
         .layer(from_fn_with_state(state.clone(), require_host))
         .with_state(state)
