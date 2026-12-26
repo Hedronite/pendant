@@ -101,6 +101,16 @@ The phone app embeds `lapis-lattice` and `lapis-notes` (`v0.8.2`) for local-firs
 - **Non-overwriting Quick Capture:** New notes are written into `inbox/` with `YYYY-MM-DD` stamps via `lapis_notes::create_new`. Duplicate titles are refused cleanly without modifying existing file bytes.
 - **Routes & deep links:** Tap **Notes** in the Agents header, open `pendant://notes` or `pendant://notes/capture`, or launch with `PENDANT_START=notes` / `PENDANT_START=notes-capture` / `PENDANT_START=notes-fixture` (synthetic 28-note offline fixture vault for smoke checks).
 
+## Interactive Terminal
+
+The phone app includes a native `nsh_base::Terminal` view backed by `herdr terminal session control` with **`TAKEOVER = false`** (never steals focus or evicts another attached controller).
+
+- **Locked by default:** Opening a pane starts strictly in **Read-Only** mode (`read_only = true`). Zero `input`, `resize`, or `scroll` messages are sent while locked, and resize events are never sent for observe-only panes.
+- **1-tap Unlock Input & Lock:** Tap **Unlock Input** to complete a foreground biometric grant (`/v1/grant` + `/v1/challenge`) and signed WebSocket `attach` (`pendant-attach:v1`). On attach, the terminal focuses and resets its resize tracker. Tap **Lock** (or leave the screen) to send `detach`, clear sticky `Ctrl`, and keep read-only frames flowing.
+- **Mobile Key Bar & IME hygiene:** When unlocked, a horizontal key bar exposes `Esc`, `Tab`, sticky one-shot `Ctrl`, arrows (`←`/`↑`/`↓`/`→`), `^C`, `^D`, `PgUp`, and `PgDn` (clearing the hidden input sink after write keys). `send_composing` stays `false`, mobile smart quotes/dashes normalize to ASCII shell equivalents while preserving CJK/kana/emoji UTF-8, and input chunks split safely on UTF-8 boundaries (`<= 4096` B).
+- **Takeover-off & disconnect safety:** If another client controls the pane, `herdr` refuses with `already_attached` and the UI surfaces a clear refusal banner while staying read-only. Dropping the WebSocket releases the active input grant and resets control to **Read-Only** (never silently re-attaches).
+- **Routes & smoke hooks:** `pendant://terminal/<pane>` opens a live pane terminal; `pendant://terminal-bench` (`PENDANT_START=terminal-bench`) runs an offline 1,200-frame ANSI flood benchmark; `pendant://terminal-echo` (`PENDANT_START=terminal-echo`) runs a deterministic 20-sample smart-quotes/IME echo smoke check.
+
 ## Security
 
 - **Loopback only.** The bridge binds 127.0.0.1/::1 and refuses any other `PENDANT_BIND`. Do not port-forward it or front it with anything public.
