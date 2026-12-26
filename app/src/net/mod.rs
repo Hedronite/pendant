@@ -6,6 +6,7 @@
 //! `PENDANT_BRIDGE_URL` when the app is built, for example
 //! `PENDANT_BRIDGE_URL=https://bridge.example.ts.net:8443 nsh package …`.
 
+pub mod control;
 pub mod live;
 pub mod pair;
 pub mod types;
