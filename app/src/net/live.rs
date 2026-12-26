@@ -85,12 +85,15 @@ pub struct Live {
     pub pairing: Signal<PairState>,
     /// Until when the app treats its write grant as open; `None`: closed.
     pub grant_until: Signal<Option<Instant>>,
+    /// Interactive terminal control state (Pack 6).
+    pub control: Signal<super::control::ControlState>,
 }
 
 enum Cmd {
     Watch { pane: String, cols: u16, rows: u16 },
     Unwatch(String),
     Resync(String),
+    Send(Up),
 }
 
 fn cmd_to_up(cmd: Cmd, watched: &mut BTreeMap<String, (u16, u16)>) -> Up {
@@ -104,6 +107,7 @@ fn cmd_to_up(cmd: Cmd, watched: &mut BTreeMap<String, (u16, u16)>) -> Up {
             Up::unwatch(pane)
         }
         Cmd::Resync(pane) => Up::resync(pane),
+        Cmd::Send(up) => up,
     }
 }
 
@@ -415,6 +419,14 @@ pub fn spawn_detached(future: impl std::future::Future<Output = ()> + 'static) {
     DETACHED.with(|tasks| tasks.borrow_mut().push((id, spawned)));
 }
 
+pub(crate) fn send_ws(up: Up) {
+    command(Cmd::Send(up));
+}
+
+pub(crate) fn watched_size(pane: &str) -> Option<(u16, u16)> {
+    WATCH_COUNTS.with(|c| c.borrow().0.contains_key(pane).then_some((COLS, ROWS)))
+}
+
 fn command(cmd: Cmd) {
     COMMANDS.with(|commands| {
         if let Some(tx) = commands.borrow().as_ref() {
@@ -445,6 +457,7 @@ pub fn start() -> Live {
             None => PairState::Unpaired { reason: None },
         }),
         grant_until: signal(None),
+        control: signal(super::control::ControlState::default()),
     };
     provide_context(live);
     ROOT.with(|root| *root.borrow_mut() = Some(Owner::current()));
@@ -510,11 +523,15 @@ fn drain(events: &Receiver<Event>, live: Live) {
     let mut downs = Vec::new();
     while let Ok(event) = events.try_recv() {
         match event {
-            Event::Link(link) => live.link.set(link),
+            Event::Link(link) => {
+                super::control::handle_link(live, &link);
+                live.link.set(link);
+            }
             Event::Down(down) => downs.push(down),
         }
     }
     if !downs.is_empty() {
+        super::control::handle_downs(live, &downs);
         live.panes.update(|panes| {
             for down in downs {
                 apply(panes, down);
@@ -553,7 +570,7 @@ pub fn apply(panes: &mut BTreeMap<String, PaneFeed>, down: Down) {
         Down::Refused { pane, op, .. } => {
             panes.entry(pane).or_default().refused = Some(op);
         }
-        Down::Unknown => {}
+        Down::Attached { .. } | Down::Unknown => {}
     }
 }
 
@@ -757,8 +774,31 @@ fn tls_config() -> Arc<rustls::ClientConfig> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    thread_local! { static TRX: RefCell<Option<Receiver<Cmd>>> = const { RefCell::new(None) }; }
+    pub(crate) fn test_hook(reset: Option<(&str, usize)>) -> Vec<String> {
+        let mut w = BTreeMap::new();
+        let out = TRX.with_borrow(|r| {
+            r.iter()
+                .flat_map(Receiver::try_iter)
+                .map(|c| cmd_to_up(c, &mut w).to_json())
+                .collect()
+        });
+        if let Some((p, n)) = reset {
+            let (tx, rx) = mpsc::channel();
+            COMMANDS.set(Some(tx));
+            TRX.set(Some(rx));
+            WATCH_COUNTS.with_borrow_mut(|c| {
+                let _ = if n == 0 {
+                    c.0.remove(p)
+                } else {
+                    c.0.insert(p.into(), n)
+                };
+            });
+        }
+        out
+    }
 
     fn frame(pane: &str, seq: u64, full: bool) -> Down {
         Down::Frame(Frame {
@@ -789,6 +829,7 @@ mod tests {
                 v: 1,
                 pane: "w1:p2".into(),
                 op: "input".into(),
+                reason: None,
             },
             Down::Unknown,
         ] {
