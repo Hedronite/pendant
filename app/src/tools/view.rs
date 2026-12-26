@@ -292,7 +292,7 @@ fn dim_line(label: impl Fn() -> String + 'static) -> impl IntoElement {
     text(label).text_size(px(13.0)).text_color(rgb(theme::DIM))
 }
 
-fn row_text(line: String) -> impl IntoElement {
+fn row_text(line: impl Fn() -> String + 'static) -> impl IntoElement {
     text(line).text_size(px(12.0)).text_color(rgb(theme::TEXT))
 }
 
@@ -309,17 +309,17 @@ fn vigil_card(summary: Signal<Option<ToolsSummary>>) -> impl IntoElement {
         .child(each(
             move || summary.get().map(|s| s.vigil.hosts).unwrap_or_default(),
             |h: &VigilHost| h.id.clone(),
-            |h, _| row_text(format_vigil_host(&h.get_untracked())),
+            |h, _| row_text(move || format_vigil_host(&h.get())),
         ))
         .child(each(
             move || summary.get().map(|s| s.vigil.verdicts).unwrap_or_default(),
             |v: &VigilVerdict| v.source.clone(),
-            |v, _| row_text(format_vigil_verdict(&v.get_untracked())),
+            |v, _| row_text(move || format_vigil_verdict(&v.get())),
         ))
         .child(each(
             move || summary.get().map(|s| s.vigil.alerts).unwrap_or_default(),
             |a: &VigilAlert| a.name.clone(),
-            |a, _| row_text(format_vigil_alert(&a.get_untracked())),
+            |a, _| row_text(move || format_vigil_alert(&a.get())),
         ));
     card_frame("Vigil", badge, body)
 }
@@ -361,7 +361,7 @@ fn facet_card(summary: Signal<Option<ToolsSummary>>) -> impl IntoElement {
                     .unwrap_or_default()
             },
             |s: &FacetSession| s.id.clone(),
-            |s, _| row_text(format_facet_session(&s.get_untracked())),
+            |s, _| row_text(move || format_facet_session(&s.get())),
         ))
         .child(each(
             move || {
@@ -371,7 +371,7 @@ fn facet_card(summary: Signal<Option<ToolsSummary>>) -> impl IntoElement {
                     .unwrap_or_default()
             },
             |r: &FacetRun| r.id.clone(),
-            |r, _| row_text(format_facet_run(&r.get_untracked())),
+            |r, _| row_text(move || format_facet_run(&r.get())),
         ));
     card_frame("Facet", badge, body)
 }
@@ -389,7 +389,7 @@ fn phantom_card(summary: Signal<Option<ToolsSummary>>) -> impl IntoElement {
         .child(each(
             move || summary.get().map(|s| s.phantom.repos).unwrap_or_default(),
             |r: &PhantomRepo| r.key.clone(),
-            |r, _| row_text(format_phantom_repo(&r.get_untracked())),
+            |r, _| row_text(move || format_phantom_repo(&r.get())),
         ));
     card_frame("Phantom", badge, body)
 }
