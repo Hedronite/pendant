@@ -572,16 +572,28 @@ mod tests {
             assert!(session.send_resize(100, 30).await.is_ok());
             assert!(session.send_scroll(ScrollDirection::Up, 5).await.is_ok());
             assert!(session.release().await.is_ok());
+            wait_for_stdin(&stdin_log, "terminal.release").await;
             drop(session);
         }
         verify_transcript_logs(&argv_log, &stdin_log).await;
+    }
+
+    async fn wait_for_stdin(stdin_log: &Path, needle: &str) {
+        for _ in 0..100 {
+            if std::fs::read_to_string(stdin_log)
+                .unwrap_or_default()
+                .contains(needle)
+            {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
     }
 
     async fn verify_transcript_logs(argv_log: &Path, stdin_log: &Path) {
         let logged_argv = std::fs::read_to_string(argv_log).unwrap_or_default();
         assert!(logged_argv.contains("control"));
         assert!(!logged_argv.contains("--takeover"));
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         let logged_in = std::fs::read_to_string(stdin_log).unwrap_or_default();
         assert!(logged_in.contains(r#""type":"terminal.input""#));
         assert!(logged_in.contains(r#""bytes":"aGk=""#));

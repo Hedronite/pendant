@@ -124,6 +124,17 @@ mod suite {
         json!({"v":1,"pane":pane,"type":"attach","device_id":dev.id,"challenge":ch,"sig":sig})
     }
 
+    async fn wait_file_contains(path: &Path, needle: &str) -> String {
+        for _ in 0..100 {
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            if text.contains(needle) {
+                return text;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        std::fs::read_to_string(path).unwrap_or_default()
+    }
+
     fn str_field<'a>(body: &'a Value, key: &str) -> Option<&'a str> {
         body.get(key).and_then(Value::as_str)
     }
@@ -193,7 +204,7 @@ mod suite {
     ) {
         let argv = std::fs::read_to_string(argv_log).unwrap_or_default();
         assert!(argv.contains("control") && !argv.contains("--takeover"));
-        let stdin = std::fs::read_to_string(stdin_log).unwrap_or_default();
+        let stdin = wait_file_contains(stdin_log, "terminal.release").await;
         for n in [
             "terminal.input",
             "terminal.resize",
