@@ -17,7 +17,10 @@ mod suite {
         parse_facet_status, parse_geode_status, parse_phantom_repos, parse_vigil_summary,
         scrub_host_paths, PhantomStatus, ToolHealth, VigilStatus,
     };
-    use crate::tools_exec::{resolve_bin, resolve_phantom_bin, resolve_vigil_cmd};
+    use crate::tools_exec::{
+        optional_json_out, read_capped, resolve_bin, resolve_phantom_bin, resolve_vigil_cmd,
+        MAX_STDOUT_BYTES,
+    };
 
     fn env_lock() -> &'static Mutex<()> {
         static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -122,6 +125,8 @@ mod suite {
         }
         assert!(scrubbed.contains("[redacted-path]"));
         assert_eq!(scrub_host_paths("clean text"), "clean text");
+        assert_eq!(scrub_host_paths("a:/Users/x,ok"), "a:[redacted-path],ok");
+        assert_eq!(scrub_host_paths("a /tmp/y z"), "a [redacted-path] z");
     }
 
     #[test]
@@ -130,6 +135,33 @@ mod suite {
         let v = parse_vigil_summary(vjson).unwrap_or_else(VigilStatus::unavailable);
         assert_eq!(v.health, ToolHealth::Yellow);
         assert_eq!(v.stale_sources, 1);
+        assert_eq!(
+            v.hosts.first().map(|h| (
+                h.id.as_str(),
+                h.severity.as_str(),
+                h.source.as_str(),
+                h.reasons.as_slice()
+            )),
+            Some(("core", "YELLOW", "simplex", &["load".to_owned()][..]))
+        );
+        assert_eq!(
+            v.verdicts
+                .first()
+                .map(|x| (x.source.as_str(), x.state.as_str())),
+            Some(("augur", "ok"))
+        );
+        assert_eq!(
+            parse_vigil_summary(r#"{"overall":"GREEN","sources":[{"state":"ok"}]}"#)
+                .map(|x| x.stale_sources),
+            Ok(0)
+        );
+        assert_eq!(
+            parse_vigil_summary(
+                r#"{"overall":"RED","sources":[{"state":"stale"},{"state":"err"}]}"#
+            )
+            .map(|x| x.stale_sources),
+            Ok(2)
+        );
         assert_eq!(
             v.alerts.first().and_then(|a| a.target.as_deref()),
             Some("[redacted-path]")
@@ -198,6 +230,16 @@ mod suite {
             Some(r#"{"pins":[{"id":"p1"}]}"#),
         );
         assert!(f.available && f.open_sessions == 1 && f.pin_count == 1);
+        assert_eq!(
+            f.recent_runs.first().map(|r| (
+                r.id.as_str(),
+                r.name.as_str(),
+                r.method.as_str(),
+                r.status,
+                r.duration_ms
+            )),
+            Some(("r1", "health", "GET", Some(200), Some(42)))
+        );
         let wire = serde_json::to_string(&f).unwrap_or_default();
         assert!(!wire.contains("SECRET") && !wire.contains("/Users/"));
         assert!(
@@ -217,6 +259,9 @@ mod suite {
         let (vbin, vargv) = resolve_vigil_cmd();
         assert_eq!(vbin, "nu");
         assert!(vargv.len() >= 3);
+        assert!(vargv
+            .first()
+            .is_some_and(|p| p.ends_with(".agents/skills/vigil/vigil.nu")));
         std::env::set_var("PENDANT_VIGIL_SCRIPT", "/tmp/custom-vigil.nu");
         assert_eq!(
             resolve_vigil_cmd().1.first().map(String::as_str),
@@ -367,5 +412,38 @@ mod suite {
             Some(false)
         );
         clear_env();
+    }
+
+    #[tokio::test]
+    async fn read_capped_and_optional_json_enforce_exact_bounds() {
+        assert_eq!(MAX_STDOUT_BYTES, 262_144);
+        let exact = vec![b'a'; MAX_STDOUT_BYTES];
+        let mut c1 = std::io::Cursor::new(exact);
+        let r1 = read_capped(&mut c1).await.ok().unwrap_or_default();
+        assert_eq!(r1.0.len(), MAX_STDOUT_BYTES);
+        assert!(!r1.1);
+
+        let over = vec![b'b'; MAX_STDOUT_BYTES + 1];
+        let mut c2 = std::io::Cursor::new(over);
+        let r2 = read_capped(&mut c2).await.ok().unwrap_or_default();
+        assert_eq!(r2.0.len(), MAX_STDOUT_BYTES);
+        assert!(r2.1);
+
+        let dir = tempfile::tempdir()
+            .ok()
+            .unwrap_or_else(|| unreachable!("tmp"));
+        let empty = dir.path().join("empty.sh");
+        write_exec(&empty, "#!/bin/sh\nexit 0\n");
+        let huge = dir.path().join("huge.sh");
+        write_exec(
+            &huge,
+            "#!/bin/sh\nhead -c 300000 /dev/zero | tr '\\0' 'x'\n",
+        );
+        assert!(optional_json_out(&empty.display().to_string(), &[])
+            .await
+            .is_none());
+        assert!(optional_json_out(&huge.display().to_string(), &[])
+            .await
+            .is_none());
     }
 }

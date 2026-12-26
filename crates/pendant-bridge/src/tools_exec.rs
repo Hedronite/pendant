@@ -23,7 +23,7 @@ use crate::tools::{
 use crate::AppState;
 
 const CMD_TIMEOUT: Duration = Duration::from_secs(3);
-const MAX_STDOUT_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_STDOUT_BYTES: usize = 256 * 1024;
 
 #[derive(Debug)]
 struct CmdOut {
@@ -81,7 +81,7 @@ pub(crate) fn resolve_vigil_cmd() -> (String, Vec<String>) {
     ("nu".to_owned(), argv)
 }
 
-async fn read_capped<R: tokio::io::AsyncRead + Unpin>(
+pub(crate) async fn read_capped<R: tokio::io::AsyncRead + Unpin>(
     reader: &mut R,
 ) -> Result<(String, bool), String> {
     let mut buf = Vec::with_capacity(4096);
@@ -144,7 +144,7 @@ async fn collect_vigil() -> VigilStatus {
     parse_vigil_summary(&out.stdout).unwrap_or_else(VigilStatus::unavailable)
 }
 
-async fn optional_json_out(bin: &str, argv: &[&str]) -> Option<String> {
+pub(crate) async fn optional_json_out(bin: &str, argv: &[&str]) -> Option<String> {
     let out = run_cmd(bin, argv).await.ok()?;
     if out.truncated || out.stdout.trim().is_empty() {
         return None;
