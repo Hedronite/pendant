@@ -11,6 +11,7 @@ pub mod net;
 pub mod notes;
 pub mod terminal;
 pub mod theme;
+pub mod tools;
 
 #[path = "platform/d1.rs"]
 mod d1;

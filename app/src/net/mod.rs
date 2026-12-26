@@ -9,6 +9,7 @@
 pub mod control;
 pub mod live;
 pub mod pair;
+pub mod tools;
 pub mod types;
 pub mod ws;
 
@@ -124,7 +125,7 @@ impl Bridge {
         self.get_json("/v1/events").await
     }
 
-    async fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, NetError> {
+    pub(crate) async fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, NetError> {
         let response = fetch(HttpRequest::get(self.url(path)).header("Accept", "application/json"))
             .await
             .map_err(NetError::Transport)?;
