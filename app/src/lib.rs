@@ -68,6 +68,10 @@ pub enum Route {
     NoteCapture,
     /// Deterministic synthetic 28-note fixture smoke mode (`PENDANT_START=notes-fixture`).
     NotesFixture,
+    /// Read-only Hedronaut Tools tab (`pendant://tools`).
+    Tools,
+    /// Deterministic offline Tools fixture smoke (`pendant://tools-fixture`).
+    ToolsFixture,
 }
 
 impl Route {
@@ -95,6 +99,14 @@ fn notes_key(route: &Route) -> String {
         Route::Note(path) => format!("note:{path}"),
         Route::NoteCapture => "note-capture".to_owned(),
         Route::NotesFixture => "notes-fixture".to_owned(),
+        other => tools_key(other),
+    }
+}
+
+fn tools_key(route: &Route) -> String {
+    match route {
+        Route::Tools => "tools".to_owned(),
+        Route::ToolsFixture => "tools-fixture".to_owned(),
         _ => "agents".to_owned(),
     }
 }
@@ -163,6 +175,8 @@ fn parse_notes_start(raw: &str) -> Option<Route> {
         "notes" => Some(Route::Notes),
         "notes-capture" => Some(Route::NoteCapture),
         "notes-fixture" => Some(Route::NotesFixture),
+        "tools" => Some(Route::Tools),
+        "tools-fixture" => Some(Route::ToolsFixture),
         _ => None,
     }
 }
@@ -270,7 +284,22 @@ fn route_for_link(url: &str) -> Option<Route> {
     if is_terminal_echo_link(url) {
         return Some(Route::TerminalEcho);
     }
-    notes_link(url).or_else(|| terminal_link(url).map(Route::Terminal))
+    tools_link(url)
+        .or_else(|| notes_link(url))
+        .or_else(|| terminal_link(url).map(Route::Terminal))
+}
+
+/// Parses `pendant://tools` and `pendant://tools-fixture` deep links.
+pub fn tools_link(url: &str) -> Option<Route> {
+    let rest = url
+        .strip_prefix(SCHEME)?
+        .strip_prefix("://")?
+        .trim_end_matches('/');
+    match rest {
+        "tools" => Some(Route::Tools),
+        "tools-fixture" => Some(Route::ToolsFixture),
+        _ => None,
+    }
 }
 
 /// Parses `pendant://notes` and `pendant://notes/capture` deep links.
@@ -304,6 +333,13 @@ fn spawn_link_listener(routes: Signal<Vec<Route>>) {
     });
 }
 
+fn open_feature_page(nav: Nav, route: Route) -> NavPage {
+    if matches!(route, Route::Tools | Route::ToolsFixture) {
+        return tools::open_tools_page(&route);
+    }
+    notes::open_notes_page(nav, route)
+}
+
 /// The root component.
 #[component]
 pub fn App() -> impl IntoElement {
@@ -329,7 +365,7 @@ pub fn App() -> impl IntoElement {
                 route @ (Route::Terminal(_) | Route::TerminalBench | Route::TerminalEcho) => {
                     terminal::open_terminal_page(route)
                 }
-                other => notes::open_notes_page(nav, other),
+                other => open_feature_page(nav, other),
             };
             // The user went back natively (swipe, Android back): drop the
             // page and any above it.
@@ -520,5 +556,34 @@ mod notes_route_tests {
             Some(Route::NoteCapture)
         );
         assert_eq!(super::notes_key(&Route::Agents), "agents");
+    }
+}
+
+#[cfg(test)]
+mod tools_route_tests {
+    use super::{route_for_link, start_routes, tools_link, Route};
+
+    #[test]
+    fn tools_routes_keys_start_vars_and_links_parse_cleanly() {
+        assert_eq!(start_routes(Some("tools")), [Route::Agents, Route::Tools]);
+        assert_eq!(
+            start_routes(Some("tools-fixture")),
+            [Route::Agents, Route::ToolsFixture]
+        );
+        assert_eq!(Route::Tools.key(), "tools");
+        assert_eq!(Route::ToolsFixture.key(), "tools-fixture");
+        assert_eq!(super::tools_key(&Route::Agents), "agents");
+        assert_eq!(tools_link("pendant://tools"), Some(Route::Tools));
+        assert_eq!(tools_link("pendant://tools/"), Some(Route::Tools));
+        assert_eq!(
+            tools_link("pendant://tools-fixture"),
+            Some(Route::ToolsFixture)
+        );
+        assert_eq!(tools_link("pendant://toolsx"), None);
+        assert_eq!(route_for_link("pendant://tools"), Some(Route::Tools));
+        assert_eq!(
+            route_for_link("pendant://tools-fixture"),
+            Some(Route::ToolsFixture)
+        );
     }
 }
