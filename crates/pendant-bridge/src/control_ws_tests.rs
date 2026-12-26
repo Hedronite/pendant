@@ -464,11 +464,22 @@ mod suite {
         .await;
     }
 
+    async fn wait_for_dead_refusal(ws: &mut Ws, done_flag: &Path) {
+        let _ = wait_file_contains(done_flag, "done").await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        send_input_a(ws).await;
+        assert_eq!(
+            str_field(&recv_json(ws).await, "reason"),
+            Some("unavailable")
+        );
+    }
+
     async fn verify_dead_respawn(
         ws: &mut Ws,
         pairing: &Pairing,
         dev: &TestDevice,
         count_log: &Path,
+        done_flag: &Path,
     ) {
         send_json(ws, attach_payload(pairing, dev, "w1:p1")).await;
         assert_eq!(
@@ -483,12 +494,7 @@ mod suite {
                 .and_then(Value::as_u64),
             Some(1)
         );
-        tokio::time::sleep(Duration::from_millis(80)).await;
-        send_input_a(ws).await;
-        assert_eq!(
-            str_field(&recv_json(ws).await, "reason"),
-            Some("unavailable")
-        );
+        wait_for_dead_refusal(ws, done_flag).await;
         send_input_a(ws).await;
         assert_eq!(
             recv_until_type(ws, "frame")
@@ -512,10 +518,12 @@ mod suite {
             return;
         };
         let count_log = dir.path().join("count.log");
+        let done_flag = dir.path().join("done.flag");
         let script = dir.path().join("fake-herdr");
         let body = format!(
-            "#!/bin/sh\nif [ \"$3\" = \"control\" ]; then\n  echo x >> {}\n  printf '%s\\n' '{{\"type\":\"terminal.frame\",\"seq\":1,\"encoding\":\"ansi\",\"width\":80,\"height\":24,\"full\":true,\"bytes\":\"G1tI\"}}'\n  exit 0\nfi\nsleep 30\n",
+            "#!/bin/sh\nif [ \"$3\" = \"control\" ]; then\n  echo x >> {}\n  printf '%s\\n' '{{\"type\":\"terminal.frame\",\"seq\":1,\"encoding\":\"ansi\",\"width\":80,\"height\":24,\"full\":true,\"bytes\":\"G1tI\"}}'\n  IFS= read -r _ || true\n  exec <&-\n  echo done > {}\n  exit 0\nfi\nsleep 30\n",
             shell_quote(&count_log),
+            shell_quote(&done_flag),
         );
         write_exec(&script, &body);
         let pairing = Pairing::new();
@@ -525,6 +533,6 @@ mod suite {
         else {
             unreachable!("ws connect failed");
         };
-        verify_dead_respawn(&mut ws, &pairing, &dev, &count_log).await;
+        verify_dead_respawn(&mut ws, &pairing, &dev, &count_log, &done_flag).await;
     }
 }

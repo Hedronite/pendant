@@ -423,6 +423,15 @@ fn drop_dead_control(ctx: &mut SocketCtx, pane: &str) {
 }
 
 async fn send_control_cmd(ctx: &mut SocketCtx, pane: &str, op: &str, cmd: ControlCmd) {
+    if ctx
+        .controls
+        .get(pane)
+        .is_some_and(|active| active.abort.is_finished())
+    {
+        drop_dead_control(ctx, pane);
+        refuse_control(ctx, pane, op, ControlReject::Unavailable).await;
+        return;
+    }
     let Some(active) = ctx.controls.get_mut(pane) else {
         refuse_control(ctx, pane, op, ControlReject::Unavailable).await;
         return;
