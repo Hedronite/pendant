@@ -1,19 +1,26 @@
-//! Native `nsh_base::Terminal` pages (read-only for Pack 2b).
+//! Native `nsh_base::Terminal` pages (interactive Pack 6, locked by default).
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
 
-use nsh_base::{nav_page, terminal, Terminal, TerminalApi};
+use nsh_base::{nav_page, terminal, Terminal, TerminalApi, TerminalEvent};
 use nsh_core::prelude::*;
 
+use crate::net::control::{self, can_send_write, ControlState};
 use crate::net::live::{live, Live};
 use crate::terminal::bench::{
     elapsed_us, format_bench_line, generate_bench_frames, BENCH_FRAME_COUNT,
 };
 use crate::terminal::feed::{format_metrics_footer, ChunkKind, FrameMetrics, MetricsSummary};
+use crate::terminal::input::{encode_text_input, ResizeTracker, StickyCtrl};
+use crate::terminal::keybar::{control_header, key_bar_row, refusal_banner};
+use crate::terminal::keybar_model::{
+    echo_vectors, encode_if_attached, evaluate_echo_output, is_control_active,
+    next_resize_if_attached,
+};
 use crate::terminal::palette::pendant_palette;
-use crate::theme;
+use crate::{theme, Route};
 
 #[derive(Clone, Copy)]
 struct FeedSignals {
@@ -23,6 +30,23 @@ struct FeedSignals {
     last_seq: Signal<Option<u64>>,
 }
 
+fn open_terminal_tool(route: &Route) -> NavPage {
+    if *route == Route::TerminalBench {
+        terminal_bench()
+    } else {
+        terminal_echo()
+    }
+}
+
+/// Dispatches terminal routes from `App` without inflating `App`'s complexity.
+pub fn open_terminal_page(route: Route) -> NavPage {
+    if let Route::Terminal(pane) = route {
+        terminal_view(&pane)
+    } else {
+        open_terminal_tool(&route)
+    }
+}
+
 fn wire_live_drain(
     live: Live,
     pane_id: String,
@@ -30,9 +54,7 @@ fn wire_live_drain(
     sig: FeedSignals,
 ) {
     let stats_state = Rc::new(RefCell::new(FrameMetrics::new()));
-    effect(move || {
-        drain_once(live, &pane_id, term_ref, &stats_state, sig);
-    });
+    effect(move || drain_once(live, &pane_id, term_ref, &stats_state, sig));
 }
 
 fn drain_once(
@@ -99,18 +121,107 @@ fn apply_chunks(
     metrics.set(tracker.summary());
 }
 
-fn term_surface(term_ref: ComponentRef<Terminal>) -> impl IntoElement {
+fn focus_after_attach(term_ref: ComponentRef<Terminal>, tracker: &Rc<RefCell<ResizeTracker>>) {
+    tracker.borrow_mut().reset();
+    if let Some(api) = term_ref.api::<TerminalApi>() {
+        api.focus();
+    }
+}
+
+fn wire_focus_on_attach(
+    live: Live,
+    term_ref: ComponentRef<Terminal>,
+    resize_tracker: Rc<RefCell<ResizeTracker>>,
+) {
+    effect(move || {
+        if matches!(live.control.get(), ControlState::Attached) {
+            focus_after_attach(term_ref, &resize_tracker);
+        }
+    });
+}
+
+fn on_term_data(live: Live, pane: &str, sticky: Signal<StickyCtrl>, data: &SharedString) {
+    let state = live.control.get_untracked();
+    let mut mode = sticky.get_untracked();
+    let chunks = encode_if_attached(&state, &mut mode, data.as_str());
+    sticky.set(mode);
+    chunks
+        .into_iter()
+        .for_each(|chunk| control::send_input(live, pane, &chunk));
+}
+
+fn on_term_resize(
+    live: Live,
+    pane: &str,
+    resize_tracker: &Rc<RefCell<ResizeTracker>>,
+    ev: &TerminalEvent,
+) {
+    if let TerminalEvent::Resize(cols, rows) = ev {
+        let state = live.control.get_untracked();
+        let next = next_resize_if_attached(&state, &mut resize_tracker.borrow_mut(), *cols, *rows);
+        next.into_iter()
+            .for_each(|(c, r)| control::send_resize(live, pane, c, r));
+    }
+}
+
+fn term_surface_readonly(term_ref: ComponentRef<Terminal>) -> impl IntoElement {
     terminal()
         .component_ref(&term_ref)
         .palette(Some(pendant_palette()))
+        .send_composing(false)
         .read_only(true)
         .flex_1()
 }
 
-/// Opens a live read-only terminal view for `pane_id`.
+fn interactive_term_surface(
+    live: Live,
+    pane: String,
+    term_ref: ComponentRef<Terminal>,
+    sticky: Signal<StickyCtrl>,
+    resize_tracker: Rc<RefCell<ResizeTracker>>,
+) -> impl IntoElement {
+    let data_pane = pane.clone();
+    terminal()
+        .component_ref(&term_ref)
+        .palette(Some(pendant_palette()))
+        .send_composing(false)
+        .read_only(move || !can_send_write(&live.control.get()))
+        .on_data(move |data: &SharedString| on_term_data(live, &data_pane, sticky, data))
+        .on_resize(move |ev: &TerminalEvent| on_term_resize(live, &pane, &resize_tracker, ev))
+        .flex_1()
+}
+
+fn terminal_body(
+    live: Live,
+    pane: String,
+    term_ref: ComponentRef<Terminal>,
+    sticky: Signal<StickyCtrl>,
+    resize_tracker: Rc<RefCell<ResizeTracker>>,
+    sig: FeedSignals,
+) -> impl IntoElement {
+    view()
+        .flex_1()
+        .flex_col()
+        .bg(rgb(theme::GRAPHITE))
+        .child(control_header(live, pane.clone(), sticky))
+        .child(refusal_banner(live))
+        .child(interactive_term_surface(
+            live,
+            pane.clone(),
+            term_ref,
+            sticky,
+            resize_tracker,
+        ))
+        .child(key_bar_row(live, pane.clone(), sticky, term_ref))
+        .child(metrics_footer(live, pane, sig))
+}
+
+/// Opens a live terminal view for `pane_id` (strictly read-only until unlocked).
 pub fn terminal_view(pane_id: &str) -> NavPage {
     let live = live();
     let term_ref: ComponentRef<Terminal> = component_ref();
+    let sticky = signal(StickyCtrl::Off);
+    let resize_tracker = Rc::new(RefCell::new(ResizeTracker::new()));
     let sig = FeedSignals {
         metrics: signal(MetricsSummary::default()),
         resyncs: signal(0u64),
@@ -119,20 +230,25 @@ pub fn terminal_view(pane_id: &str) -> NavPage {
     };
     live.watch(pane_id);
     let cleanup_pane = pane_id.to_owned();
-    cleanup(move || live.unwatch(&cleanup_pane));
+    cleanup(move || {
+        if is_control_active(&live.control.get_untracked()) {
+            control::detach_control(live, &cleanup_pane);
+        }
+        live.unwatch(&cleanup_pane);
+    });
     wire_live_drain(live, pane_id.to_owned(), term_ref, sig);
-    let resync_pane = pane_id.to_owned();
+    wire_focus_on_attach(live, term_ref, Rc::clone(&resize_tracker));
     nav_page()
         .title(pane_id.to_owned())
         .bg(rgb(theme::GRAPHITE))
-        .child(
-            view()
-                .flex_1()
-                .flex_col()
-                .bg(rgb(theme::GRAPHITE))
-                .child(term_surface(term_ref))
-                .child(metrics_footer(live, resync_pane, sig)),
-        )
+        .child(terminal_body(
+            live,
+            pane_id.to_owned(),
+            term_ref,
+            sticky,
+            resize_tracker,
+            sig,
+        ))
 }
 
 fn run_bench_replay(
@@ -201,8 +317,85 @@ pub fn terminal_bench() -> NavPage {
                 .flex_1()
                 .flex_col()
                 .bg(rgb(theme::GRAPHITE))
-                .child(term_surface(term_ref))
+                .child(term_surface_readonly(term_ref))
                 .child(bench_footer(metrics, done)),
+        )
+}
+
+fn replay_echo_sample(
+    api: &TerminalApi,
+    sticky: &mut StickyCtrl,
+    tracker: &mut FrameMetrics,
+    sample: &str,
+) {
+    let start = Instant::now();
+    let bytes: Vec<u8> = encode_text_input(sticky, sample)
+        .into_iter()
+        .flatten()
+        .collect();
+    api.write_bytes(&bytes);
+    api.write_bytes(b"\r\n");
+    api.clear_input();
+    tracker.record(bytes.len(), elapsed_us(start));
+}
+
+fn execute_echo_probe(api: &TerminalApi) -> String {
+    api.reset();
+    let mut tracker = FrameMetrics::with_capacity(20);
+    let mut sticky = StickyCtrl::Off;
+    echo_vectors()
+        .into_iter()
+        .for_each(|sample| replay_echo_sample(api, &mut sticky, &mut tracker, sample));
+    evaluate_echo_output(&tracker.summary(), &api.text())
+}
+
+fn run_echo_probe(term_ref: ComponentRef<Terminal>, status: Signal<String>) {
+    spawn(async move {
+        let line = term_ref.api::<TerminalApi>().map_or_else(
+            || "term-echo: api-missing".to_owned(),
+            |api| execute_echo_probe(&api),
+        );
+        crate::net::live::trace(&line);
+        status.set(line);
+    });
+}
+
+fn echo_footer(status: Signal<String>) -> impl IntoElement {
+    view()
+        .px_4()
+        .py_2()
+        .border_t(px(1.0))
+        .border_color(rgb(theme::LINE))
+        .bg(rgb(theme::SURFACE))
+        .child(
+            text(move || status.get())
+                .text_size(px(12.0))
+                .text_color(rgb(theme::DIM)),
+        )
+}
+
+/// Deterministic offline interactive echo + smart-quotes + IME smoke page (G4a).
+pub fn terminal_echo() -> NavPage {
+    let term_ref: ComponentRef<Terminal> = component_ref();
+    let status = signal(String::from("term-echo: running…"));
+    run_echo_probe(term_ref, status);
+    nav_page()
+        .title("Terminal Echo")
+        .bg(rgb(theme::GRAPHITE))
+        .child(
+            view()
+                .flex_1()
+                .flex_col()
+                .bg(rgb(theme::GRAPHITE))
+                .child(
+                    terminal()
+                        .component_ref(&term_ref)
+                        .palette(Some(pendant_palette()))
+                        .send_composing(false)
+                        .read_only(false)
+                        .flex_1(),
+                )
+                .child(echo_footer(status)),
         )
 }
 
