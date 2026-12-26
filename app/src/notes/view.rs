@@ -19,7 +19,7 @@ use crate::folders::{self, FolderError, VaultAccess};
 use crate::net::live::{spawn_detached, trace};
 use crate::net::pair::off_thread;
 use crate::notes::fixture::{format_fixture_log, run_fixture_self_check, seed_fixture_vault};
-use crate::notes::model::{build_folder_listing, join_folder, sort_recents, DEFAULT_INBOX};
+use crate::notes::model::{flatten_folder_rows, sort_recents, FolderRow, DEFAULT_INBOX};
 use crate::notes::state::{vault_status_label, NotesTab, SearchItem, VaultStatus};
 use crate::notes::view_pages::{note_capture, note_reader};
 use crate::theme;
@@ -670,55 +670,57 @@ fn folder_row(home: HomeSignals, label: String, next: String) -> impl IntoElemen
         .child(text(label).text_size(px(15.0)).text_color(rgb(theme::TEAL)))
 }
 
-fn append_folder_rows(
-    mut col: nsh_core::element::View,
-    home: HomeSignals,
-    current: &str,
-    folders: Vec<String>,
-) -> nsh_core::element::View {
-    for sub in folders {
-        let next = join_folder(current, &sub);
-        col = col.child(folder_row(home, format!("{sub}/"), next));
+fn render_folder_item(home: HomeSignals, row: FolderRow) -> impl IntoElement {
+    if let FolderRow::Note(note) = row {
+        return list_row(home.nav, note.title, note.rel_path.clone(), note.rel_path).into_element();
     }
-    col
+    render_nav_folder_item(home, row).into_element()
 }
 
-fn append_note_rows(
-    mut col: nsh_core::element::View,
-    nav: Nav,
-    notes: Vec<NoteSummary>,
-) -> nsh_core::element::View {
-    for note in notes {
-        col = col.child(list_row(
-            nav,
-            note.title,
-            note.rel_path.clone(),
-            note.rel_path,
-        ));
+fn render_nav_folder_item(home: HomeSignals, row: FolderRow) -> impl IntoElement {
+    if let FolderRow::Dir { label, next } = row {
+        return folder_row(home, label, next).into_element();
     }
-    col
+    render_up_item(home, row).into_element()
+}
+
+fn render_up_item(home: HomeSignals, row: FolderRow) -> impl IntoElement {
+    let parent = if let FolderRow::Up { parent } = row {
+        parent
+    } else {
+        String::new()
+    };
+    folder_row(home, "..".into(), parent)
 }
 
 fn folder_browser(home: HomeSignals) -> impl IntoElement {
-    let listing = build_folder_listing(&home.docs.get(), &home.folder.get());
-    let mut col = view().flex_col();
-    if let Some(parent) = listing.parent {
-        col = col.child(folder_row(home, "..".into(), parent));
-    }
-    let col = append_folder_rows(col, home, &listing.current, listing.folders);
-    append_note_rows(col, home.nav, listing.notes)
+    view().flex_col().child(each(
+        move || flatten_folder_rows(&home.docs.get(), &home.folder.get()),
+        FolderRow::key,
+        move |row, _| render_folder_item(home, row.get()),
+    ))
 }
 
 fn recents_list(home: HomeSignals) -> impl IntoElement {
-    append_note_rows(view().flex_col(), home.nav, sort_recents(&home.docs.get()))
+    view().flex_col().child(each(
+        move || sort_recents(&home.docs.get()),
+        |n: &NoteSummary| n.rel_path.clone(),
+        move |n, _| {
+            let n = n.get();
+            list_row(home.nav, n.title, n.rel_path.clone(), n.rel_path)
+        },
+    ))
 }
 
 fn search_results_list(home: HomeSignals) -> impl IntoElement {
-    let mut col = view().flex_col();
-    for item in home.results.get() {
-        col = col.child(list_row(home.nav, item.title, item.snippet, item.rel_path));
-    }
-    col
+    view().flex_col().child(each(
+        move || home.results.get(),
+        |item: &SearchItem| item.rel_path.clone(),
+        move |item, _| {
+            let item = item.get();
+            list_row(home.nav, item.title, item.snippet, item.rel_path)
+        },
+    ))
 }
 
 fn show_tab(home: HomeSignals, tab: NotesTab) -> bool {

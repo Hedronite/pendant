@@ -117,6 +117,55 @@ fn strip_folder_prefix<'a>(rel_path: &'a str, current: &str) -> Option<&'a str> 
     }
 }
 
+/// One flat row in the reactive Folders browser (`each()` key-stable).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FolderRow {
+    /// Navigate up to `parent` (`""` means vault root).
+    Up {
+        /// Target parent folder prefix.
+        parent: String,
+    },
+    /// Drill into a child folder.
+    Dir {
+        /// Display label (e.g. `"projects/"`).
+        label: String,
+        /// Full normalized folder prefix.
+        next: String,
+    },
+    /// Open one Markdown note.
+    Note(NoteSummary),
+}
+
+impl FolderRow {
+    /// Unique stable key for `nsh_core::prelude::each(...)`.
+    pub fn key(&self) -> String {
+        match self {
+            Self::Up { parent } => format!("up:{parent}"),
+            Self::Dir { next, .. } => format!("dir:{next}"),
+            Self::Note(note) => format!("note:{}", note.rel_path),
+        }
+    }
+}
+
+/// Flattens a folder level into reactive rows ordered: `..`, folders, notes.
+pub fn flatten_folder_rows(docs: &[NoteSummary], prefix: &str) -> Vec<FolderRow> {
+    let listing = build_folder_listing(docs, prefix);
+    let mut rows = Vec::new();
+    if let Some(parent) = listing.parent {
+        rows.push(FolderRow::Up { parent });
+    }
+    for sub in listing.folders {
+        let next = join_folder(&listing.current, &sub);
+        rows.push(FolderRow::Dir {
+            label: format!("{sub}/"),
+            next,
+        });
+    }
+    rows.extend(listing.notes.into_iter().map(FolderRow::Note));
+    rows
+}
+
 /// Builds the folder browser listing for `prefix` from indexed summaries.
 pub fn build_folder_listing(docs: &[NoteSummary], prefix: &str) -> FolderListing {
     let current = normalize_prefix(prefix);
@@ -473,5 +522,28 @@ mod tests {
         assert_eq!(split_capture_rel("root.md"), None);
         assert_eq!(split_capture_rel("/root.md"), None);
         assert_eq!(split_capture_rel("inbox/"), None);
+    }
+
+    #[test]
+    fn flatten_folder_rows_emits_stable_keys_in_order() {
+        let docs = vec![
+            mk_summary("welcome.md", "Welcome", Some(1)),
+            mk_summary("projects/pendant.md", "Pendant", Some(2)),
+            mk_summary("projects/sub/deep.md", "Deep", Some(3)),
+        ];
+        let root_rows = flatten_folder_rows(&docs, "");
+        let root_keys: Vec<String> = root_rows.iter().map(FolderRow::key).collect();
+        assert_eq!(root_keys, vec!["dir:projects", "note:welcome.md"]);
+
+        let proj_rows = flatten_folder_rows(&docs, "projects");
+        let proj_keys: Vec<String> = proj_rows.iter().map(FolderRow::key).collect();
+        assert_eq!(
+            proj_keys,
+            vec!["up:", "dir:projects/sub", "note:projects/pendant.md"]
+        );
+        assert!(matches!(
+            proj_rows.get(1),
+            Some(FolderRow::Dir { label, next }) if label == "sub/" && next == "projects/sub"
+        ));
     }
 }
