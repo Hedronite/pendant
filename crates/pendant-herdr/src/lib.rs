@@ -11,6 +11,7 @@
 
 mod cli;
 mod client;
+mod control;
 mod error;
 mod line;
 mod observe;
@@ -21,6 +22,11 @@ mod subscribe;
 mod via;
 
 pub use client::{CreateWorktree, HerdrClient};
+pub use control::{
+    build_control_argv, format_input_line, format_release_line, format_resize_line,
+    format_scroll_line, is_already_attached_reason, parse_control_line, ControlReader,
+    ControlSession, ControlWriter, ScrollDirection,
+};
 pub use error::HerdrError;
 pub use observe::{ObserveSession, TerminalFrame};
 pub use paths::{default_socket_path, expand_path, home_dir, named_session, DEFAULT_SOCKET_PATH};

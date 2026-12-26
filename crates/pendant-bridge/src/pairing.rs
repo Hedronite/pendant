@@ -287,6 +287,39 @@ impl Pairing {
         self.authorize(device_id, &msg, sig_b64, challenge).is_ok()
     }
 
+    /// Returns `true` only when `device_id` is paired (not revoked) and holds
+    /// an active, unreleased, unexpired biometric grant.
+    /// Pure expiry check (`>` so exact boundary stays active).
+    #[cfg(test)]
+    fn check_expired(elapsed: Duration, ttl: Duration) -> bool {
+        grant_expired(elapsed, ttl)
+    }
+
+    pub(crate) fn grant_active(&self, device_id: &str) -> bool {
+        let Ok(mut inner) = self.inner.lock() else {
+            return false;
+        };
+        if !inner
+            .devices
+            .get(device_id)
+            .is_some_and(|device| !device.revoked)
+        {
+            return false;
+        }
+        let ttl = inner.ttl;
+        let Some(grant) = inner.grants.get_mut(device_id) else {
+            return false;
+        };
+        if grant.released {
+            return false;
+        }
+        if grant_expired(grant.opened.elapsed(), ttl) {
+            grant.released = true;
+            return false;
+        }
+        true
+    }
+
     pub fn release(&self, device_id: &str) {
         let mut inner = self.inner.lock().expect("pairing");
         if let Some(grant) = inner.grants.get_mut(device_id) {
@@ -374,6 +407,10 @@ fn push_capped(items: &mut Vec<String>, item: String) {
         items.remove(0);
     }
     items.push(item);
+}
+
+fn grant_expired(elapsed: Duration, ttl: Duration) -> bool {
+    elapsed > ttl
 }
 
 fn take_token(items: &mut Vec<String>, token: &str) -> bool {
@@ -470,5 +507,62 @@ impl TestDevice {
         use p256::ecdsa::signature::Signer;
         let sig: Signature = self.signing.sign(message);
         STANDARD.encode(sig.to_der().as_bytes())
+    }
+}
+
+#[cfg(test)]
+mod grant_active_tests {
+    use super::*;
+
+    fn pair_and_grant(pairing: &Pairing, dev: &TestDevice) {
+        let nonce = pairing.issue_nonce();
+        let pub_b64 = dev.public_b64();
+        let pair_sig = dev.sign_b64(&pair_message(&dev.id, &pub_b64, &nonce));
+        assert!(pairing
+            .pair(&dev.id, &pub_b64, &nonce, &pair_sig, false)
+            .is_ok());
+        let ch = pairing.issue_challenge("127.0.0.1");
+        if let Ok(ch) = ch {
+            let sig = dev.sign_b64(&grant_message(&dev.id, &ch));
+            assert!(pairing.open_grant(&dev.id, &sig, &ch).is_ok());
+        }
+    }
+
+    #[test]
+    fn grant_active_tracks_active_released_revoked_expired_and_unknown() {
+        const _: () = assert!(!TAKEOVER);
+        let pairing = Pairing::new();
+        let dev = TestDevice::generate("dev-1");
+        assert!(!pairing.grant_active("unknown"));
+        assert!(!pairing.grant_active(&dev.id));
+
+        pair_and_grant(&pairing, &dev);
+        assert!(pairing.grant_active(&dev.id));
+
+        pairing.release(&dev.id);
+        assert!(!pairing.grant_active(&dev.id));
+
+        let ch = pairing.issue_challenge("127.0.0.1");
+        if let Ok(ch) = ch {
+            let sig = dev.sign_b64(&grant_message(&dev.id, &ch));
+            assert!(pairing.open_grant(&dev.id, &sig, &ch).is_ok());
+        }
+        assert!(pairing.grant_active(&dev.id));
+        pairing.host_revoke(&dev.id);
+        assert!(!pairing.grant_active(&dev.id));
+
+        let short = Pairing::with_ttl(Duration::from_millis(5));
+        let dev2 = TestDevice::generate("dev-2");
+        pair_and_grant(&short, &dev2);
+        std::thread::sleep(Duration::from_millis(12));
+        assert!(!short.grant_active(&dev2.id));
+        assert!(!Pairing::check_expired(
+            Duration::from_millis(5),
+            Duration::from_millis(5)
+        ));
+        assert!(Pairing::check_expired(
+            Duration::from_millis(6),
+            Duration::from_millis(5)
+        ));
     }
 }

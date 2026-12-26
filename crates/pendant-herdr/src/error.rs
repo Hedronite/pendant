@@ -33,6 +33,12 @@ pub enum HerdrError {
     InvalidLine,
     #[error("observe target must not start with '-'")]
     BadObserveTarget,
+    /// Another client already holds interactive control of the terminal.
+    #[error("terminal already has an attached client")]
+    AlreadyAttached,
+    /// Caller passed an empty or malformed control payload.
+    #[error("invalid terminal control input: {0}")]
+    BadControlInput(String),
     #[error("herdr CLI not found on PATH")]
     CliMissing,
     #[error("herdr CLI failed ({status}): {stderr}")]

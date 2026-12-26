@@ -1,16 +1,20 @@
 //! One phone WebSocket. Envelope version is 1, multiplexed by pane id.
 //!
-//! `input`, `resize`, and `scroll` are refused. An optional `sig` is ignored.
+//! `input`, `resize`, and `scroll` require a signed `attach` and active grant.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use axum::extract::ws::{Message, WebSocket};
 use futures_util::{SinkExt, StreamExt};
-use pendant_herdr::HerdrClient;
+use pendant_herdr::{ControlReader, ControlWriter, HerdrClient, HerdrError, TerminalFrame};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
+use crate::control::{
+    attached_json, parse_control_cmd, refused_json, validate_pane_id, ControlCmd, ControlFields,
+    ControlReject,
+};
 use crate::AppState;
 
 pub const ENVELOPE_VERSION: u32 = 1;
@@ -107,6 +111,29 @@ struct Up {
     device_id: Option<String>,
     #[serde(default)]
     challenge: Option<String>,
+    #[serde(default)]
+    bytes: Option<String>,
+    #[serde(default)]
+    direction: Option<String>,
+    #[serde(default)]
+    lines: Option<u32>,
+}
+
+struct ActiveControl {
+    writer: ControlWriter,
+    abort: tokio::task::AbortHandle,
+}
+
+type FullMap = std::sync::Arc<std::sync::Mutex<HashMap<String, WireFrame>>>;
+
+struct SocketCtx {
+    state: AppState,
+    tx: mpsc::Sender<String>,
+    fulls: FullMap,
+    watches: BTreeMap<String, tokio::task::AbortHandle>,
+    watch_sizes: BTreeMap<String, (u16, u16)>,
+    controls: BTreeMap<String, ActiveControl>,
+    attached: Option<String>,
 }
 
 pub async fn run_socket(socket: WebSocket, state: AppState) {
@@ -120,98 +147,33 @@ pub async fn run_socket(socket: WebSocket, state: AppState) {
         }
     });
 
-    let mut watches: HashMap<String, tokio::task::AbortHandle> = HashMap::new();
-    let mut attached: Option<String> = None;
-    let fulls: std::sync::Arc<std::sync::Mutex<HashMap<String, WireFrame>>> =
-        std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
+    let mut ctx = SocketCtx {
+        state,
+        tx,
+        fulls: std::sync::Arc::new(std::sync::Mutex::new(HashMap::new())),
+        watches: BTreeMap::new(),
+        watch_sizes: BTreeMap::new(),
+        controls: BTreeMap::new(),
+        attached: None,
+    };
 
     while let Some(Ok(msg)) = stream.next().await {
         let Message::Text(text) = msg else {
             continue;
         };
-        let up: Up = match serde_json::from_str(text.as_str()) {
-            Ok(up) => up,
-            Err(_) => continue,
+        let Ok(up) = serde_json::from_str::<Up>(text.as_str()) else {
+            continue;
         };
         if up.v != ENVELOPE_VERSION {
             continue;
         }
-        match up.kind.as_str() {
-            "watch" => {
-                let already = watches.contains_key(&up.pane);
-                if admit_watch(watches.len(), already, &up.pane).is_err() {
-                    let _ = tx
-                        .send(
-                            json!({
-                                "v": ENVELOPE_VERSION,
-                                "pane": up.pane,
-                                "type": "refused",
-                                "op": "watch",
-                            })
-                            .to_string(),
-                        )
-                        .await;
-                    continue;
-                }
-                let cols = up.cols.unwrap_or(80);
-                let rows = up.rows.unwrap_or(24);
-                if let Some(prev) = watches.remove(&up.pane) {
-                    prev.abort();
-                }
-                send_scrollback(&state.herdr, &tx, &up.pane).await;
-                let handle = spawn_watch(
-                    state.herdr.clone(),
-                    tx.clone(),
-                    up.pane.clone(),
-                    cols,
-                    rows,
-                    state.queue_cap,
-                    fulls.clone(),
-                );
-                watches.insert(up.pane, handle);
-            }
-            "unwatch" => {
-                if let Some(prev) = watches.remove(&up.pane) {
-                    prev.abort();
-                }
-            }
-            "resync" => {
-                if let Some(full) = fulls.lock().ok().and_then(|map| map.get(&up.pane).cloned()) {
-                    let _ = tx.send(frame_json(&up.pane, &full)).await;
-                }
-            }
-            "attach" => {
-                if let Some(id) = up.device_id.clone() {
-                    if state
-                        .pairing
-                        .attach(&id, up.sig.as_deref(), up.challenge.as_deref())
-                    {
-                        attached = Some(id);
-                    }
-                }
-            }
-            "input" | "resize" | "scroll" => {
-                let _ = tx
-                    .send(
-                        json!({
-                            "v": ENVELOPE_VERSION,
-                            "pane": up.pane,
-                            "type": "refused",
-                            "op": up.kind,
-                        })
-                        .to_string(),
-                    )
-                    .await;
-            }
-            _ => {}
-        }
+        dispatch_up(&mut ctx, up).await;
     }
-    for handle in watches.into_values() {
+
+    for (_, handle) in std::mem::take(&mut ctx.watches) {
         handle.abort();
     }
-    if let Some(device) = attached {
-        state.pairing.release(&device);
-    }
+    release_all_controls(&mut ctx).await;
     writer.abort();
 }
 
@@ -255,6 +217,276 @@ fn spawn_watch(
         }
     });
     task.abort_handle()
+}
+
+async fn dispatch_up(ctx: &mut SocketCtx, up: Up) {
+    match up.kind.as_str() {
+        "watch" => handle_watch(ctx, up).await,
+        "unwatch" => handle_unwatch(ctx, &up.pane).await,
+        "resync" => handle_resync(ctx, &up.pane).await,
+        _ => dispatch_control_up(ctx, &up).await,
+    }
+}
+
+async fn dispatch_control_up(ctx: &mut SocketCtx, up: &Up) {
+    match up.kind.as_str() {
+        "attach" => handle_attach(ctx, up).await,
+        "detach" => release_all_controls(ctx).await,
+        "input" | "resize" | "scroll" => handle_control_op(ctx, up).await,
+        _ => {}
+    }
+}
+
+async fn handle_watch(ctx: &mut SocketCtx, up: Up) {
+    let already = ctx.watches.contains_key(&up.pane);
+    if admit_watch(ctx.watches.len(), already, &up.pane).is_err() {
+        send_line(&ctx.tx, refused_json(&up.pane, "watch", None)).await;
+        return;
+    }
+    let cols = up.cols.unwrap_or(80);
+    let rows = up.rows.unwrap_or(24);
+    ctx.watch_sizes.insert(up.pane.clone(), (cols, rows));
+    if let Some(prev) = ctx.watches.remove(&up.pane) {
+        prev.abort();
+    }
+    send_scrollback(&ctx.state.herdr, &ctx.tx, &up.pane).await;
+    let handle = spawn_watch(
+        ctx.state.herdr.clone(),
+        ctx.tx.clone(),
+        up.pane.clone(),
+        cols,
+        rows,
+        ctx.state.queue_cap,
+        std::sync::Arc::clone(&ctx.fulls),
+    );
+    ctx.watches.insert(up.pane, handle);
+}
+
+async fn handle_unwatch(ctx: &mut SocketCtx, pane: &str) {
+    if let Some(prev) = ctx.watches.remove(pane) {
+        prev.abort();
+    }
+    stop_control(ctx, pane);
+}
+
+fn stop_control(ctx: &mut SocketCtx, pane: &str) {
+    ctx.watch_sizes.remove(pane);
+    if let Some(active) = ctx.controls.remove(pane) {
+        graceful_release(active);
+    }
+}
+
+async fn handle_resync(ctx: &SocketCtx, pane: &str) {
+    if let Some(full) = ctx.fulls.lock().ok().and_then(|map| map.get(pane).cloned()) {
+        send_line(&ctx.tx, frame_json(pane, &full)).await;
+    }
+}
+
+async fn handle_attach(ctx: &mut SocketCtx, up: &Up) {
+    let ok = up.device_id.as_deref().is_some_and(|id| {
+        ctx.state
+            .pairing
+            .attach(id, up.sig.as_deref(), up.challenge.as_deref())
+    });
+    if ok {
+        ctx.attached = up.device_id.clone();
+        send_line(&ctx.tx, attached_json(&up.pane)).await;
+    } else {
+        send_line(&ctx.tx, refused_json(&up.pane, "attach", None)).await;
+    }
+}
+
+async fn send_line(tx: &mpsc::Sender<String>, line: String) {
+    drop(tx.send(line).await);
+}
+
+async fn refuse_control(ctx: &SocketCtx, pane: &str, op: &str, reject: ControlReject) {
+    send_line(&ctx.tx, refused_json(pane, op, Some(reject.reason()))).await;
+}
+
+fn graceful_release(mut active: ActiveControl) {
+    tokio::spawn(async move {
+        drop(active.writer.release().await);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        active.abort.abort();
+    });
+}
+
+async fn release_all_controls(ctx: &mut SocketCtx) {
+    for (_, active) in std::mem::take(&mut ctx.controls) {
+        graceful_release(active);
+    }
+    if let Some(id) = ctx.attached.take() {
+        ctx.state.pairing.release(&id);
+    }
+}
+
+async fn check_control_gate(ctx: &mut SocketCtx, pane: &str) -> Option<ControlReject> {
+    let Some(device_id) = ctx.attached.as_deref() else {
+        return Some(ControlReject::Unattached);
+    };
+    if !ctx.state.pairing.grant_active(device_id) {
+        release_all_controls(ctx).await;
+        return Some(ControlReject::GrantInactive);
+    }
+    validate_pane_id(pane).err()
+}
+
+async fn handle_control_op(ctx: &mut SocketCtx, up: &Up) {
+    if let Some(reject) = check_control_gate(ctx, &up.pane).await {
+        refuse_control(ctx, &up.pane, &up.kind, reject).await;
+        return;
+    }
+    let fields = ControlFields {
+        op: &up.kind,
+        bytes: up.bytes.as_deref(),
+        cols: up.cols,
+        rows: up.rows,
+        direction: up.direction.as_deref(),
+        lines: up.lines,
+    };
+    let cmd = match parse_control_cmd(&fields) {
+        Ok(cmd) => cmd,
+        Err(reject) => {
+            refuse_control(ctx, &up.pane, &up.kind, reject).await;
+            return;
+        }
+    };
+    if !ctx.controls.contains_key(&up.pane) {
+        if let Err(reject) = open_control_pane(ctx, &up.pane).await {
+            refuse_control(ctx, &up.pane, &up.kind, reject).await;
+            return;
+        }
+    }
+    send_control_cmd(ctx, &up.pane, &up.kind, cmd).await;
+}
+
+async fn open_control_pane(ctx: &mut SocketCtx, pane: &str) -> Result<(), ControlReject> {
+    let (cols, rows) = ctx.watch_sizes.get(pane).copied().unwrap_or((80, 24));
+    let mut session = ctx
+        .state
+        .herdr
+        .control(pane, cols, rows)
+        .await
+        .map_err(|_e| ControlReject::Unavailable)?;
+    let first = tokio::time::timeout(std::time::Duration::from_secs(5), session.next_frame())
+        .await
+        .map_err(|_e| ControlReject::Unavailable)?
+        .map_err(|e| map_herdr_control_err(&e))?;
+    if let Some(prev) = ctx.watches.remove(pane) {
+        prev.abort();
+    }
+    let (writer, reader) = session.split();
+    let abort = spawn_control_reader(
+        reader,
+        ctx.tx.clone(),
+        pane.to_owned(),
+        ctx.state.queue_cap,
+        std::sync::Arc::clone(&ctx.fulls),
+        first,
+    );
+    ctx.controls
+        .insert(pane.to_owned(), ActiveControl { writer, abort });
+    Ok(())
+}
+
+fn map_herdr_control_err(err: &HerdrError) -> ControlReject {
+    if matches!(err, HerdrError::AlreadyAttached) {
+        ControlReject::AlreadyAttached
+    } else {
+        ControlReject::Unavailable
+    }
+}
+
+async fn write_control_cmd(
+    watch_sizes: &mut BTreeMap<String, (u16, u16)>,
+    active: &mut ActiveControl,
+    pane: &str,
+    cmd: ControlCmd,
+) -> Result<(), HerdrError> {
+    match cmd {
+        ControlCmd::Input { bytes_b64 } => active.writer.send_input_b64(&bytes_b64).await,
+        ControlCmd::Resize { cols, rows } => {
+            watch_sizes.insert(pane.to_owned(), (cols, rows));
+            active.writer.send_resize(cols, rows).await
+        }
+        ControlCmd::Scroll { direction, lines } => {
+            active.writer.send_scroll(direction, lines).await
+        }
+    }
+}
+
+fn drop_dead_control(ctx: &mut SocketCtx, pane: &str) {
+    if let Some(dead) = ctx.controls.remove(pane) {
+        dead.abort.abort();
+    }
+}
+
+async fn send_control_cmd(ctx: &mut SocketCtx, pane: &str, op: &str, cmd: ControlCmd) {
+    let Some(active) = ctx.controls.get_mut(pane) else {
+        refuse_control(ctx, pane, op, ControlReject::Unavailable).await;
+        return;
+    };
+    if write_control_cmd(&mut ctx.watch_sizes, active, pane, cmd)
+        .await
+        .is_err()
+    {
+        drop_dead_control(ctx, pane);
+        refuse_control(ctx, pane, op, ControlReject::Unavailable).await;
+    }
+}
+
+fn spawn_control_reader(
+    mut reader: ControlReader,
+    tx: mpsc::Sender<String>,
+    pane: String,
+    cap: usize,
+    fulls: FullMap,
+    first: TerminalFrame,
+) -> tokio::task::AbortHandle {
+    let task = tokio::spawn(async move {
+        let mut queue = PhoneQueue::new(cap);
+        if !forward_frame(&tx, &pane, &fulls, &mut queue, first).await {
+            return;
+        }
+        loop {
+            let Ok(frame) = reader.next_frame().await else {
+                return;
+            };
+            if !forward_frame(&tx, &pane, &fulls, &mut queue, frame).await {
+                return;
+            }
+        }
+    });
+    task.abort_handle()
+}
+
+async fn forward_frame(
+    tx: &mpsc::Sender<String>,
+    pane: &str,
+    fulls: &FullMap,
+    queue: &mut PhoneQueue,
+    frame: TerminalFrame,
+) -> bool {
+    let wire = WireFrame {
+        full: frame.full,
+        seq: frame.seq,
+        bytes: frame.bytes_b64,
+        width: frame.width,
+        height: frame.height,
+    };
+    if wire.full {
+        if let Ok(mut map) = fulls.lock() {
+            map.insert(pane.to_owned(), wire.clone());
+        }
+    }
+    queue.push_observed(wire);
+    while let Some(out) = queue.pop() {
+        if tx.send(frame_json(pane, &out)).await.is_err() {
+            return false;
+        }
+    }
+    true
 }
 
 fn frame_json(pane: &str, frame: &WireFrame) -> String {
@@ -683,3 +915,7 @@ mod dial {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "control_ws_tests.rs"]
+mod control_ws_tests;
