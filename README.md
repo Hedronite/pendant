@@ -18,7 +18,7 @@ It is not a cloud product and not a remote terminal. Herdr stays the local brain
 
 ## Run locally
 
-You need a Rust toolchain (1.85+) and, for live data, herdr 0.9.x running on the same machine.
+You need a Rust toolchain (1.89+; app uses 1.99.1 via `rust-toolchain.toml`) and, for live data, herdr 0.9.x running on the same machine.
 
 ```bash
 cargo run -p pendant
@@ -50,7 +50,7 @@ Only Serve's HTTP-proxy mode is supported, with exactly that command. The local-
 The phone app lives in `app/`: an [nsh](https://github.com/longbridge/nsh) shell over the bridge, its own Cargo workspace. It is built and run on a Mac with Xcode, never on the machine serving herdr.
 
 **Toolchain:**
-- nsh CLI 0.5.0, installed under `~/.nsh` with `nsh` on `PATH`.
+- nsh CLI 0.11.0, installed under `~/.nsh` with `nsh` on `PATH`.
 - Xcode with an iOS simulator runtime.
 - Rust targets `aarch64-apple-ios`, `aarch64-apple-ios-sim` and `aarch64-linux-android`.
 - Android SDK (platform-tools, build-tools, emulator), NDK r27 and JDK 17. `ANDROID_HOME` and `JAVA_HOME` must be set.
@@ -71,7 +71,7 @@ nsh package --target android --abi arm64-v8a
 python3 android/add-biometric-permission.py .nsh/out/Pendant.apk
 ```
 
-The device key asks for BiometricPrompt on every signature, and nsh 0.5.0 has no way to add a manifest permission. This step:
+The device key asks for BiometricPrompt on every signature, and nsh 0.11.0 has no way to add a manifest permission. This step:
 - adds exactly one `<uses-permission android:name="android.permission.USE_BIOMETRIC"/>` to the packaged manifest;
 - realigns the APK and re-signs it with the debug key nsh used (`~/.android/debug.keystore`), using SDK build-tools only;
 - refuses to finish unless `aapt2 dump xmltree` shows that permission as the only change.
@@ -90,6 +90,16 @@ adb install -r .nsh/out/Pendant.apk
 - A simulator or emulator biometric is fine for development. It is never evidence of a real pairing.
 
 **D1 folder probe.** `pendant://d1` opens a page that runs the phone's own folder picker (iOS `UIDocumentPickerViewController`, Android `ACTION_OPEN_DOCUMENT_TREE`). It counts the `.md` files the app can read and reports whether access survives a restart. `app/tools/d1-fixture.sh DIR` writes a made-up fixture to try it on (25 top-level notes, 3 other files, one nested folder of 5). The probe links nothing.
+
+## Offline Notes
+
+The phone app embeds `lapis-lattice` and `lapis-notes` (`v0.8.2`) for local-first Markdown search, reading, wikilink/backlink navigation, folder browsing, and non-overwriting Quick Capture. It works completely offline with **zero cloud, bridge, HTTP, WebSocket, or WebView egress**.
+
+- **iOS (`I1` in-place):** Opens the user-selected folder through a security-scoped bookmark stored at `<data_dir>/d1-folder`, renews stale bookmarks atomically, and balances `start/stopAccessingSecurityScopedResource` with RAII (`ScopedVault`).
+- **Android (`A1` `DocumentsContract` mirror):** Requests read+write persistable tree permission with graceful read-only fallback. `syncMirror` skips hidden files/dirs and non-`.md` entries, rejects unsafe display names (`..`, `/`, `\`, NUL), delta-copies by `(size, lastModified)` into `<data_dir>/vault-mirror/`, and prunes deleted files. Quick Capture writes back to the picked tree via `DocumentsContract.createDocument` and refuses to overwrite existing files. Zero `MANAGE_EXTERNAL_STORAGE` permission is requested.
+- **Private index storage:** The SQLite FTS5 index lives strictly outside the vault/mirror directory (`Library/Application Support/Pendant/notes-index` with `NSURLIsExcludedFromBackupKey` on iOS; `<data_dir>/no_backup/notes-index` on Android).
+- **Non-overwriting Quick Capture:** New notes are written into `inbox/` with `YYYY-MM-DD` stamps via `lapis_notes::create_new`. Duplicate titles are refused cleanly without modifying existing file bytes.
+- **Routes & deep links:** Tap **Notes** in the Agents header, open `pendant://notes` or `pendant://notes/capture`, or launch with `PENDANT_START=notes` / `PENDANT_START=notes-capture` / `PENDANT_START=notes-fixture` (synthetic 28-note offline fixture vault for smoke checks).
 
 ## Security
 
