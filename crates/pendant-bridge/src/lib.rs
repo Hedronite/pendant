@@ -8,10 +8,18 @@ mod pairing;
 mod routes;
 mod session;
 mod static_files;
+mod tools;
+mod tools_exec;
+#[cfg(test)]
+mod tools_tests;
 
 pub use bind::{parse_bind, BindError, DEFAULT_BIND};
 pub use config::Config;
 pub use error::BridgeError;
+pub use tools::{
+    scrub_host_paths, FacetRun, FacetSession, FacetStatus, GeodeStatus, PhantomRepo, PhantomStatus,
+    ToolHealth, ToolsSummary, VigilAlert, VigilHost, VigilStatus, VigilVerdict,
+};
 
 use std::net::SocketAddr;
 
