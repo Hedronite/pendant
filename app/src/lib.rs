@@ -57,6 +57,8 @@ pub enum Route {
     Terminal(String),
     /// Offline deterministic ANSI flood benchmark (`pendant://terminal-bench`).
     TerminalBench,
+    /// Deterministic offline interactive echo smoke (`pendant://terminal-echo`).
+    TerminalEcho,
     /// Offline native Notes home (`pendant://notes`).
     Notes,
     /// Offline note reader for one vault-relative Markdown path.
@@ -80,6 +82,7 @@ impl Route {
             Self::D1 => "d1".to_owned(),
             Self::Terminal(pane) => format!("terminal:{pane}"),
             Self::TerminalBench => "terminal-bench".to_owned(),
+            Self::TerminalEcho => "terminal-echo".to_owned(),
             other => notes_key(other),
         }
     }
@@ -140,8 +143,17 @@ fn parse_start_route(raw: &str) -> Option<Route> {
         "inbox" => Some(Route::Inbox),
         "pair" => Some(Route::Pair(None)),
         "d1" => Some(Route::D1),
+        other => parse_terminal_start(other)
+            .or_else(|| parse_notes_start(other))
+            .or_else(|| parse_prefixed_start(other)),
+    }
+}
+
+fn parse_terminal_start(raw: &str) -> Option<Route> {
+    match raw {
         "terminal-bench" => Some(Route::TerminalBench),
-        other => parse_notes_start(other).or_else(|| parse_prefixed_start(other)),
+        "terminal-echo" => Some(Route::TerminalEcho),
+        _ => None,
     }
 }
 
@@ -227,6 +239,13 @@ pub fn is_terminal_bench_link(url: &str) -> bool {
         .is_some_and(|rest| rest.trim_end_matches('/') == "terminal-bench")
 }
 
+/// Whether `url` is the offline terminal echo smoke link, `pendant://terminal-echo`.
+pub fn is_terminal_echo_link(url: &str) -> bool {
+    url.strip_prefix(SCHEME)
+        .and_then(|rest| rest.strip_prefix("://"))
+        .is_some_and(|rest| rest.trim_end_matches('/') == "terminal-echo")
+}
+
 /// Parses a `pendant://terminal/<pane>` deep link.
 pub fn terminal_link(url: &str) -> Option<String> {
     url.strip_prefix(SCHEME)?
@@ -246,6 +265,9 @@ fn route_for_link(url: &str) -> Option<Route> {
     }
     if is_terminal_bench_link(url) {
         return Some(Route::TerminalBench);
+    }
+    if is_terminal_echo_link(url) {
+        return Some(Route::TerminalEcho);
     }
     notes_link(url).or_else(|| terminal_link(url).map(Route::Terminal))
 }
@@ -303,8 +325,9 @@ pub fn App() -> impl IntoElement {
                 Route::Inbox => agents::inbox(nav),
                 Route::Pair(payload) => agents::pairing(nav, payload),
                 Route::D1 => d1::d1(nav),
-                Route::Terminal(pane) => terminal::terminal_view(&pane),
-                Route::TerminalBench => terminal::terminal_bench(),
+                route @ (Route::Terminal(_) | Route::TerminalBench | Route::TerminalEcho) => {
+                    terminal::open_terminal_page(route)
+                }
                 other => notes::open_notes_page(nav, other),
             };
             // The user went back natively (swipe, Android back): drop the
@@ -401,7 +424,9 @@ mod link_tests {
 
 #[cfg(test)]
 mod terminal_route_tests {
-    use super::{is_terminal_bench_link, start_routes, terminal_link, Route};
+    use super::{
+        is_terminal_bench_link, is_terminal_echo_link, start_routes, terminal_link, Route,
+    };
 
     #[test]
     fn terminal_routes_keys_and_links_parse_cleanly() {
@@ -438,6 +463,22 @@ mod terminal_route_tests {
             Some(Route::Terminal("w1:p2".into()))
         );
         assert_eq!(super::route_for_link("https://example.com"), None);
+    }
+
+    #[test]
+    fn terminal_echo_route_and_link_parse_cleanly() {
+        assert_eq!(
+            start_routes(Some("terminal-echo")),
+            [Route::Agents, Route::TerminalEcho]
+        );
+        assert_eq!(Route::TerminalEcho.key(), "terminal-echo");
+        assert!(is_terminal_echo_link("pendant://terminal-echo"));
+        assert!(is_terminal_echo_link("pendant://terminal-echo/"));
+        assert!(!is_terminal_echo_link("pendant://terminal-echox"));
+        assert_eq!(
+            super::route_for_link("pendant://terminal-echo"),
+            Some(Route::TerminalEcho)
+        );
     }
 }
 
