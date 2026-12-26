@@ -464,11 +464,8 @@ mod tests {
         let _ = live::tests::test_hook(Some(("w1:p1", 0)));
         let live = make_live();
 
-        let sig = block_on(sign_attach_with("d1", "c1", |msg| {
-            assert_eq!(msg, b"pendant-attach:v1\nd1\nc1");
-            Ok(vec![1, 2, 3])
-        }));
-        assert_eq!(sig, Ok(STANDARD.encode([1, 2, 3])));
+        let sig = block_on(sign_attach_with("d1", "c1", Ok));
+        assert_eq!(sig, Ok(STANDARD.encode(b"pendant-attach:v1\nd1\nc1")));
         let err = block_on(sign_attach_with("d1", "c1", |_| Err(KeyError::NotFound)));
         assert_eq!(err, Err(WriteError::Key(KeyError::NotFound)));
 

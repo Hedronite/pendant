@@ -198,13 +198,7 @@ pub fn normalize_smart_punctuation(text: &str) -> String {
 }
 
 fn next_utf8_split(rest: &str, max_bytes: usize) -> usize {
-    if rest.len() <= max_bytes {
-        return rest.len();
-    }
-    let mut end = max_bytes;
-    while end > 0 && !rest.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = rest.floor_char_boundary(max_bytes);
     if end == 0 {
         rest.chars().next().map_or(max_bytes, char::len_utf8)
     } else {
